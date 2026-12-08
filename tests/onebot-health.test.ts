@@ -26,7 +26,7 @@ async function transport(t: TestContext, mode: 'attach' | 'external' = 'attach',
     client.on('message', bytes => {
       const data = JSON.parse(bytes.toString()); calls.push(data.action);
       if (hold && data.action === 'get_friend_list') return;
-      const fail = offline && data.action !== 'get_login_info';
+      const fail = offline && data.action !== 'get_login_info' && data.action !== 'get_status';
       client.send(JSON.stringify({ echo: data.echo, status: fail ? 'failed' : 'ok', retcode: fail ? 1200 : 0,
         message: fail ? 'selected_account_offline' : '', wording: fail ? 'PRIVATE-TEXT Bearer secret https://private/path' : '',
         data: data.action === 'get_login_info' ? { user_id: wrongAccount ? 100002 : 100001 } : data.action === 'get_friend_list' ? [] : { message_id: 9876 } }));
@@ -68,9 +68,9 @@ test('health checks detect idle offline state, are serialized, and stop with the
   await f.tick(); assert.equal(f.calls.length, count); assert.equal(f.state().state, 'stopped');
 });
 
-test('external protocol keeps its existing handshake and exposes only bounded error codes', async t => {
+test('external peer without account status retains login and exposes only bounded error codes', async t => {
   const f = await transport(t, 'external');
-  assert.equal(f.state().state, 'online'); assert.deepEqual(f.calls, ['get_login_info']);
+  assert.equal(f.state().state, 'online'); assert.deepEqual(f.calls, ['get_login_info', 'get_status']);
   await assert.rejects(f.bot.request('send_private_msg', {}, f.controller.signal), (e: any) => {
     assert.equal(e.code, 'platform_failed'); assert.match(e.message, /1200/); assert.equal(e.notSent, false);
     assert.ok(!e.message.includes('PRIVATE-TEXT')); assert.ok(!e.message.includes('secret')); return true;

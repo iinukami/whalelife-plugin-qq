@@ -154,6 +154,18 @@ for (const baseline of baselines) test(`independent release installation on ${ba
     assert.doesNotMatch(system, /SYNTHETIC_RELEASE_OLD_FIXED_PERSONA/);
     assert.equal(sent()[0].params.user_id, 200002);
     assert.deepEqual(sent()[0].params.message, [{ type: 'text', data: { text: 'RELEASE_SMOKE_REPLY' } }]);
+    const service = f.app.runtime.services.get('qq')!.value;
+    const availability = async () => [(await service.groupStatus()).online, (await service.qzoneStatus()).online];
+    const heartbeat = (online: boolean) => f.socket().send(JSON.stringify({
+      post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 100001, status: { online },
+    }));
+    heartbeat(false);
+    await until(async () => (await f.status()).state === 'disconnected');
+    assert.deepEqual(await availability(), [false, false]);
+    heartbeat(true);
+    await f.online();
+    assert.deepEqual(await availability(), [true, true]);
+    assert.equal(sent().length, 1, 'Renewing the account connection must not replay the earlier send');
     const socket = f.socket();
     await f.app.runtime.action('qq', 'stop');
     await until(() => socket.readyState === 3);
@@ -167,6 +179,6 @@ for (const baseline of baselines) test(`independent release installation on ${ba
     await delivered('71002');
     assert.equal(f.generations.length, 2); assert.equal(sent().length, 2, 'Fresh input must still work after restart');
     assert.equal(f.modelCalls.length, 0, 'No HTTP model calls are needed for isolated acceptance');
-    assert.ok(f.calls.every(call => ['get_login_info', 'send_private_msg'].includes(call.action)), 'Only the local OneBot mock may be used');
+    assert.ok(f.calls.every(call => ['get_login_info', 'get_status', 'send_private_msg'].includes(call.action)), 'Only the local OneBot mock may be used');
     assert.equal(await f.app.runtime.services.get('witness')!.value.ping(), 'alive');
   });

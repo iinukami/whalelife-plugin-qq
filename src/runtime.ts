@@ -88,8 +88,13 @@ export class QQRuntime {
         if (await ctx.sessions.current() !== entry.sessionId || (await this.channel.context(entry.peer)).id !== entry.sessionId) return 'session_changed';
       } catch { return 'host_blocked'; }
     });
+    let lastExternalState: LinkState['state'] | undefined;
     this.bot = new OneBot(config, this.signal, (event, wireBytes) => this.accept(event, wireBytes), state => {
       const changed = this.state.state !== state.state; this.state = state;
+      if (config.connectionMode === 'external' && (state.state === 'online' || state.state === 'disconnected') && lastExternalState !== state.state) {
+        lastExternalState = state.state;
+        ctx.logger.info('外部 QQ 连接状态变化', { state: state.state, reason: state.error });
+      }
       if (changed && !this.signal.aborted) {
         try { ctx.emit('plugin:qq:connection-changed', { accountId: config.accountId, state: state.state }); } catch { /* notifications are advisory */ }
       }
