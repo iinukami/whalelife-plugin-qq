@@ -41,3 +41,13 @@ export function textDeliveryReceipt(ledger: Delivery): TextDeliveryReceipt {
   return { outcome, scope: 'action', totalParts: total!, sentParts: sent, notSentParts: notSent, unknownParts: unknown,
     unattemptedParts: unattempted, readStatus: 'unknown', summary };
 }
+
+/** An archived receipt can display an exact count only if every planned part is accounted for. */
+export function confirmedTransientParts(ledger: Delivery): number | undefined {
+  if (ledger?.version !== 1 || ledger.transient !== true || !Array.isArray(ledger.parts) ||
+    ledger.partCount !== ledger.parts.length || ledger.texts !== undefined) return;
+  if (textDeliveryReceipt(ledger).outcome !== 'sent' || ledger.parts.some(part => part.notSent)) return;
+  // "sent" above requires a valid nonzero QQ message ID on each part.
+  const ids = new Set(ledger.parts.map(part => BigInt(part.messageId!)));
+  if (ids.size === ledger.partCount) return ids.size;
+}

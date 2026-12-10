@@ -19,11 +19,12 @@ import { prepareVideoCard, type ShareMessage } from './video-share.ts';
 import { SpaceTransport } from './space/transport.ts';
 import { SpaceWebTransport } from './space/web-transport.ts';
 import type { PublishPayload } from './space/types.ts';
-import { textDeliveryReceipt, unknownDelivery, type Delivery, type TextDeliveryReceipt } from './text-delivery.ts';
+import { confirmedTransientParts, textDeliveryReceipt, unknownDelivery, type Delivery, type TextDeliveryReceipt } from './text-delivery.ts';
 import { TextContinuations, textDeliveryError, blockedTextDelivery, type DeliveryKey, type DeliveryList, type DeliveryDecision, type DeliverySource } from './text-continuation.ts';
 
 interface Inbox { version: 1; fingerprint: string; state: 'preparing' | 'ready' | 'failed'; text?: string; sessionId?: string; nativeImages?: true; }
 type IncomingBinding = { peer: string; sessionId: string; messageId: string };
+type TimelineReference = Pick<OutgoingMessage, 'sessionId' | 'peer' | 'deliveryId'> & { messageId: string };
 type TurnResult = Awaited<ReturnType<ChannelHandle['receive']>>;
 type ActiveTurn = { handle: ChannelTurn; result: Promise<TurnResult> };
 export interface Notice { at: string; messageId?: string; status: string; detail?: string; }
@@ -160,6 +161,8 @@ export class QQRuntime {
       { prepare: (input, signal) => prepareVideoCard(input, config, signal), submit: submitShare }, readSelectedPersona);
     this.media = new MediaReader(ctx, config, this.bot, this.signal);
     const adapter = { id: 'qq', name: 'QQ 私聊', account: config.accountId, personaMode: 'active' as const,
+      describeDeliveries: (entries: readonly TimelineReference[], { signal }: { signal: AbortSignal }) =>
+        this.describeTimelineDeliveries(entries, AbortSignal.any([signal, this.signal])),
       describeImages: ({ images }: { images: QQChannelImage[] }, { signal }: { signal: AbortSignal }) =>
         this.media.describeImages(images, AbortSignal.any([this.signal, signal])),
       permission: config.permission, send: (message: OutgoingMessage, { signal }: { signal: AbortSignal }) => {
@@ -432,6 +435,23 @@ export class QQRuntime {
       } catch { this.notice('delivery_memory_unavailable', message.replyTo, '投递事实未能写入会话；不会因此重发。'); }
     }
     if (failed) throw new QQError(failure instanceof QQError ? failure.code : 'delivery', receipt.summary + ' ' + safeError(failure));
+  }
+  private async describeTimelineDeliveries(entries: readonly TimelineReference[], signal: AbortSignal) {
+    const rows: { deliveryId: string; action?: string; sentParts?: number }[] = [];
+    for (const { peer, messageId, deliveryId } of entries) {
+      signal.throwIfAborted();
+      if (!peer.startsWith('direct:')) continue;
+      const action = /^ack:[0-9a-f]{64}$/.test(messageId) ? '接话' : undefined;
+      let sentParts: number | undefined;
+      try {
+        const ledger = await this.ctx.config.read<Delivery>(`delivery-${digest(deliveryId)}.json`);
+        sentParts = confirmedTransientParts(ledger);
+      } catch { /* A missing or unreadable ledger leaves the original host receipt intact. */ }
+      signal.throwIfAborted();
+      if (action || sentParts !== undefined)
+        rows.push({ deliveryId, ...(action && { action }), ...(sentParts !== undefined && { sentParts }) });
+    }
+    return rows;
   }
   private async describeDelivery(result: Awaited<ReturnType<ChannelHandle['send']>>) {
     // The host has finished saving its result before a continuation becomes eligible.
