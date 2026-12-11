@@ -27,7 +27,15 @@ test('video share selector exposes the two choices and explains the playback lim
   assert.match(text(label), /部分视频可能无法播放.*切换为图文卡/);
 });
 
-test('settings round-trip the share format without showing or saving the old persona override', async () => {
+test('reply reasoning defaults to following the host and requires a boolean override', () => {
+  for (const schemaVersion of [0, 1, 2, 3]) {
+    assert.equal(parseConfig({ schemaVersion }).showReplyReasoning, true);
+  }
+  assert.equal(publicConfig(parseConfig({ showReplyReasoning: false })).showReplyReasoning, false);
+  assert.throws(() => parseConfig({ showReplyReasoning: 'false' }), /必须为布尔值/);
+});
+
+test('settings round-trip video and public reasoning preferences together without the old persona override', async () => {
   type Control = { value: string; type: string; checked: boolean; onsubmit?: (event: { preventDefault(): void }) => Promise<void>; [key: string]: unknown };
   const control = (type = ''): Control => ({ value: '', type, checked: false, closest: () => ({ style: {} }),
     replaceChildren() {}, add() {}, removeAttribute() {} });
@@ -54,16 +62,25 @@ test('settings round-trip the share format without showing or saving the old per
   });
   await setImmediate();
   assert.equal(byId('videoShareFormat').value, 'miniapp');
-  for (const choice of ['card', 'miniapp']) {
+  const reasoning = byId('showReplyReasoning');
+  assert.equal(reasoning.type, 'checkbox');
+  assert.equal(reasoning.checked, true);
+  const hint = html.find(n => attr(n, 'id') === 'reasoningHint');
+  assert.ok(hint && text(hint).includes('主干开启渠道思考展示'));
+  for (const [choice, display] of [['card', false], ['miniapp', false], ['miniapp', true]] as const) {
     byId('videoShareFormat').value = choice;
+    reasoning.checked = display;
     await byId('form').onsubmit!({ preventDefault() {} });
     assert.equal(saved.at(-1)?.videoShareFormat, choice);
     assert.equal(config.videoShareFormat, choice);
     assert.equal('personaId' in saved.at(-1)!, false);
     assert.equal(byId('videoShareFormat').value, choice);
+    assert.equal(saved.at(-1)?.showReplyReasoning, display);
+    assert.equal(config.showReplyReasoning, display);
+    assert.equal(reasoning.checked, display);
     assert.equal(saved.at(-1)?.mergeIncoming, false);
     assert.equal(saved.at(-1)?.galleryEnabled, false);
     assert.equal(byId('notice').textContent, '设置已保存。');
   }
-  assert.equal(saved.length, 2);
+  assert.equal(saved.length, 3);
 });

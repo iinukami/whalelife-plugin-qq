@@ -71,10 +71,13 @@ export class QQRuntime {
   private resumingText?: { deliveryId: string; sessionId: string };
   private stopped = false;
   private stopPromise?: Promise<void>;
+  private readonly showReplyReasoning: () => boolean;
   state: LinkState = { state: 'disconnected' };
   recent: Notice[] = [];
-  constructor(ctx: Context, config: Config, inboundMedia = new InboundMedia(), groupSubscription = new GroupSubscription()) {
+  constructor(ctx: Context, config: Config, inboundMedia = new InboundMedia(), groupSubscription = new GroupSubscription(),
+    showReplyReasoning = () => config.showReplyReasoning) {
     this.ctx = ctx; this.config = config;
+    this.showReplyReasoning = showReplyReasoning;
     this.groupSubscription = groupSubscription;
     this.inboundMedia = inboundMedia;
     this.signal = AbortSignal.any([ctx.signal, this.controller.signal]);
@@ -160,12 +163,13 @@ export class QQRuntime {
       (userId, ark, signal, pending, dispatched) => submitShare(userId, [{ type: 'json', data: { data: ark } }], signal, pending, dispatched),
       { prepare: (input, signal) => prepareVideoCard(input, config, signal), submit: submitShare }, readSelectedPersona);
     this.media = new MediaReader(ctx, config, this.bot, this.signal);
-    const adapter = { id: 'qq', name: 'QQ 私聊', account: config.accountId, personaMode: 'active' as const,
+    const adapter = { id: 'qq', name: 'QQ 私聊', account: config.accountId, personaMode: 'active' as const, receiveReplyReasoning: true,
       describeDeliveries: (entries: readonly TimelineReference[], { signal }: { signal: AbortSignal }) =>
         this.describeTimelineDeliveries(entries, AbortSignal.any([signal, this.signal])),
       describeImages: ({ images }: { images: QQChannelImage[] }, { signal }: { signal: AbortSignal }) =>
         this.media.describeImages(images, AbortSignal.any([this.signal, signal])),
-      permission: config.permission, send: (message: OutgoingMessage, { signal }: { signal: AbortSignal }) => {
+      permission: config.permission, send: (message: OutgoingMessage & { reasoning?: string }, { signal }: { signal: AbortSignal }) => {
+        const deliverySignal = AbortSignal.any([signal, this.signal]);
         const task = this.sending.then(() => {
           if (message.replyTo === undefined && message.text.startsWith('[QQ 临时私聊；正文不留存；')) {
             const pending = this.transientSend;
@@ -173,9 +177,14 @@ export class QQRuntime {
               throw new QQError('transient', '临时私聊正文未保留，不能重试原文；请核对已有投递回执。');
             message = { ...message, text: pending.text, transient: true };
           }
-          return this.deliver(message, AbortSignal.any([signal, this.signal]));
+          return this.deliver(message, deliverySignal);
         });
-        this.sending = task.catch(() => {}); return task;
+        // Reserve the same send queue, but acknowledge the final reply independently.
+        this.sending = task.then(target => {
+          if (target && message.replyTo !== undefined && !message.transient && typeof message.reasoning === 'string')
+            return this.sendReplyReasoning(target, message.reasoning, deliverySignal);
+        }, () => {});
+        return task.then(() => {});
       } };
     this.channel = ctx.channels.register(adapter);
   }
@@ -412,8 +421,8 @@ export class QQRuntime {
     } catch (error) { release(); throw error; }
   }
   private async deliver(message: OutgoingMessage, signal: AbortSignal) {
-    let ledger: Delivery | undefined, failure: unknown, failed = false;
-    try { await this.deliverParts(message, signal, value => { ledger = value; }); }
+    let ledger: Delivery | undefined, failure: unknown, failed = false, freshTarget: string | undefined;
+    try { freshTarget = await this.deliverParts(message, signal, value => { ledger = value; }); }
     catch (error) { failed = true; failure = error; }
     const receipt = ledger ? textDeliveryReceipt(ledger) : unknownDelivery();
     this.deliveryResults.set(message.deliveryId, receipt);
@@ -435,6 +444,30 @@ export class QQRuntime {
       } catch { this.notice('delivery_memory_unavailable', message.replyTo, '投递事实未能写入会话；不会因此重发。'); }
     }
     if (failed) throw new QQError(failure instanceof QQError ? failure.code : 'delivery', receipt.summary + ' ' + safeError(failure));
+    return freshTarget;
+  }
+  private async sendReplyReasoning(target: string, reasoning: string, signal: AbortSignal) {
+    const label = '【思考过程】\n';
+    try {
+      if (!this.showReplyReasoning() || signal.aborted) return;
+      for (const part of splitText(reasoning.trim(), 1500 - label.length)) {
+        await delay(Math.max(0, this.config.minReplyIntervalMs - (Date.now() - this.lastSent)), undefined, { signal });
+        if (!this.showReplyReasoning() || signal.aborted) return;
+        await this.sendPrivateText(target, label + part, signal);
+      }
+    } catch {
+      if (!signal.aborted) this.notice('reply_reasoning_unconfirmed', undefined, '正文已发送；附加的思考过程未能全部确认。');
+    }
+  }
+  private async sendPrivateText(target: string, text: string, signal: AbortSignal) {
+    const result = await this.bot.request('send_private_msg', {
+      user_id: Number.isSafeInteger(Number(target)) ? Number(target) : target, message: [{ type: 'text', data: { text } }], auto_escape: true,
+    }, signal);
+    if (result.message_id === undefined || result.message_id === null) throw new QQError('uncertain', '协议端未提供发送消息 ID，请人工核对。');
+    const platformId = id(result.message_id);
+    if (platformId === '0') throw new QQError('uncertain', '协议端未提供有效的发送消息 ID，请人工核对。');
+    this.lastSent = Date.now();
+    return platformId;
   }
   private async describeTimelineDeliveries(entries: readonly TimelineReference[], signal: AbortSignal) {
     const rows: { deliveryId: string; action?: string; sentParts?: number }[] = [];
@@ -531,17 +564,9 @@ export class QQRuntime {
       ledger.parts[i] = { state: 'pending' };
       try { await this.ctx.config.save(file, ledger); signal.throwIfAborted(); }
       catch (error) { ledger.parts[i] = { state: 'failed', notSent: true }; throw error; }
-      let result: Record<string, unknown>;
       try {
-        result = await this.bot.request('send_private_msg', {
-          user_id: Number.isSafeInteger(Number(target)) ? Number(target) : target, message: [{ type: 'text', data: { text: parts[i] } }], auto_escape: true,
-        }, signal);
-        // A success envelope without a real platform message ID is not proof of delivery.
-        if (result.message_id === undefined || result.message_id === null) throw new QQError('uncertain', '协议端未提供发送消息 ID，请人工核对。');
-        const platformId = id(result.message_id);
-        if (platformId === '0') throw new QQError('uncertain', '协议端未提供有效的发送消息 ID，请人工核对。');
+        const platformId = await this.sendPrivateText(target, parts[i], signal);
         ledger.parts[i] = { state: 'sent', messageId: platformId };
-        this.lastSent = Date.now();
       } catch (error) {
         if (error instanceof QQError && ['platform_failed', 'offline'].includes(error.code) && !signal.aborted) {
           ledger.parts[i] = { state: 'failed', ...(error.notSent ? { notSent: true as const } : {}) };
@@ -563,6 +588,8 @@ export class QQRuntime {
         throw new QQError('uncertain', '部分内容已发送，回执保存中断；未发送剩余内容。');
       }
     }
+    // Existing body ledgers also cover explicit retries and restarts.
+    if (fresh) return target;
   }
   async recipients(signal: AbortSignal) {
     signal = AbortSignal.any([signal, this.signal]); signal.throwIfAborted();

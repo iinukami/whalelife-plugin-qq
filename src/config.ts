@@ -42,6 +42,7 @@ export interface Config {
   maxMessageChars: number; maxMediaBytes: number; maxMediaItems: number;
   mediaHosts: string[];
   segmentedReply: SegmentedReply;
+  showReplyReasoning: boolean;
   galleryEnabled: boolean;
   videoShareFormat: 'card' | 'miniapp';
   mergeIncoming: boolean;
@@ -53,6 +54,7 @@ export const defaults: Config = {
   maxMessageChars: 16000, maxMediaBytes: 20 * 1024 * 1024, maxMediaItems: 8,
   mediaHosts: [...legacyMediaHosts, 'multimedia.nt.qq.com.cn'],
   segmentedReply: segmentationDefaults,
+  showReplyReasoning: true,
   galleryEnabled: true,
   videoShareFormat: 'card',
   mergeIncoming: true,
@@ -95,6 +97,8 @@ export function parseConfig(input: unknown): Config {
   });
   if (typeof v.enabled !== 'boolean') throw new QQError('config', '连接开关必须为布尔值。');
   const cfg = { ...defaults, enabled: v.enabled };
+  if (typeof v.showReplyReasoning !== 'boolean') throw new QQError('config', '公开思考展示开关必须为布尔值。');
+  cfg.showReplyReasoning = v.showReplyReasoning;
   if (typeof v.galleryEnabled !== 'boolean') throw new QQError('config', '图库使用开关必须为布尔值。');
   cfg.galleryEnabled = v.galleryEnabled;
   if (!['card', 'miniapp'].includes(v.videoShareFormat)) throw new QQError('config', '视频分享方式无效。');

@@ -61,6 +61,24 @@ test('settings reject bad/stale config without killing plugin; v0 migrates witho
   assert.equal(f.connects(), 0);
 });
 
+test('QQ display preference updates live and an older settings form preserves an explicit opt-out', async t => {
+  const f = await fixture(t); await f.online();
+  const socket = f.socket(), connects = f.connects();
+  assert.equal((await f.save({ showReplyReasoning: false })).status, 200);
+  assert.equal((await f.configFile()).showReplyReasoning, false);
+  assert.equal((await f.status()).state, 'online');
+  const oldForm = await (await f.request('/plugins/qq/config')).json();
+  delete oldForm.config.showReplyReasoning;
+  oldForm.config.galleryEnabled = !oldForm.config.galleryEnabled;
+  const saved = await f.request('/plugins/qq/config', { revision: oldForm.revision, config: oldForm.config });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).config.showReplyReasoning, false);
+  assert.equal((await f.save({ showReplyReasoning: true, galleryEnabled: !oldForm.config.galleryEnabled })).status, 200);
+  assert.equal((await f.configFile()).showReplyReasoning, true);
+  assert.equal((await f.status()).state, 'online');
+  assert.equal(f.connects(), connects); assert.equal(f.socket(), socket);
+});
+
 test('images, animated stickers, emoji, unknown system faces and platform voice enter the full conversation exactly once', { timeout: 30000 }, async t => {
   const f = await fixture(t); await f.online();
   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ff9900' } }).png().toBuffer();

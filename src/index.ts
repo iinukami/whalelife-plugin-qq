@@ -41,24 +41,28 @@ export async function apply(ctx: Context) {
   };
   // Register cleanup before reading config or constructing any network resource.
   ctx.effect(() => async () => { await stop(); await changes.catch(() => {}); });
+  const startRuntime = (effective: Config) => {
+    runtime = new QQRuntime(ctx, effective, inboundMedia, groupSubscription, () => config.showReplyReasoning);
+    runtime.start();
+  };
   const start = async () => {
     ctx.signal.throwIfAborted();
     if (!config.enabled) return;
     if (config.connectionMode === 'managed') {
       const current = new ManagedEngine(config, ctx.signal, effective => {
         if (engine !== current || ctx.signal.aborted) return;
-        runtime = new QQRuntime(ctx, effective, inboundMedia, groupSubscription); runtime.start();
+        startRuntime(effective);
       }, () => { if (engine !== current) return; const old = runtime; runtime = undefined; return old?.stop(); });
       engine = current; current.start();
     } else {
       if (config.connectionMode === 'attach') {
         const effective = await attach.resume(config, ctx.signal);
         if (!effective) { error = '请选择当前已登录的桌面 QQ。'; return; }
-        ctx.signal.throwIfAborted(); runtime = new QQRuntime(ctx, effective, inboundMedia, groupSubscription); runtime.start(); return;
+        ctx.signal.throwIfAborted(); startRuntime(effective); return;
       }
       if (config.connectionMode === 'desktop') desktop = new DesktopBridge(config, ctx.signal);
       const effective = desktop ? await desktop.prepare() : config;
-      ctx.signal.throwIfAborted(); runtime = new QQRuntime(ctx, effective, inboundMedia, groupSubscription); runtime.start();
+      ctx.signal.throwIfAborted(); startRuntime(effective);
     }
   };
   const status = () => ({ ...(runtime?.status() ?? { state: engine?.status.state ?? (config.enabled ? 'unconfigured' : 'disabled'), error: engine?.status.error || error, queued: 0, recent: [] }),
@@ -233,17 +237,19 @@ export async function apply(ctx: Context) {
         const token = typeof incoming.accessToken === 'string' ? incoming.accessToken : '';
         if (incoming.wsUrl !== config.wsUrl && config.accessToken && !token && input.clearToken !== true)
           throw new QQError('token', '修改协议端地址时，请重新输入或明确清除令牌。');
-        const next = parseConfig({ ...incoming, accessToken: input.clearToken === true ? '' : token || config.accessToken });
+        const next = parseConfig({ showReplyReasoning: config.showReplyReasoning, ...incoming,
+          accessToken: input.clearToken === true ? '' : token || config.accessToken });
         validateSelections(ctx, next, { checkVision: next.visionModelId !== config.visionModelId });
         const galleryChanged = config.galleryEnabled !== next.galleryEnabled;
         if (galleryChanged && !builtinGallery) throw new QQError('config', '旧宿主请在插件管理中启停图库接入。');
-        const galleryOnly = galleryChanged && JSON.stringify({ ...next, galleryEnabled: config.galleryEnabled }) === JSON.stringify(config);
-        if (!galleryOnly) await stop();
+        const liveChange = (galleryChanged || config.showReplyReasoning !== next.showReplyReasoning) &&
+          JSON.stringify({ ...next, galleryEnabled: config.galleryEnabled, showReplyReasoning: config.showReplyReasoning }) === JSON.stringify(config);
+        if (!liveChange) await stop();
         signal.throwIfAborted(); ctx.signal.throwIfAborted();
         await ctx.config.save('config.json', next);
         config = next; error = ''; revision = randomUUID();
         if (galleryChanged) syncGallery();
-        if (!galleryOnly) await start();
+        if (!liveChange) await start();
       });
       changes = save.catch(() => {}); await save;
     } else if (req.method !== 'GET') throw new QQError('method', '仅支持 GET 和 POST。');
