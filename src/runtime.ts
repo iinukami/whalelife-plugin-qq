@@ -37,7 +37,7 @@ export class QQRuntime {
   private space: SpaceTransport;
   readonly spaceWeb: SpaceWebTransport;
   private media: MediaReader;
-  private channel: ChannelHandle;
+  private channel: ChannelHandle & { readonly supportsConfirmedText?: boolean };
   private tail: Promise<void> = Promise.resolve();
   private admissions = new Map<string, Promise<void>>();
   private pending = new Set<Promise<void>>();
@@ -58,10 +58,9 @@ export class QQRuntime {
   private blockedModelBindings = new Map<string, QQError>();
   private bindingState: { state: 'waiting' | 'ready'; sessionId?: string; error?: string } = { state: 'waiting' };
   private modelSend?: { sessionId: string; peer: string; text: string };
-  // Only the redacted descriptor enters the public channel's durable dedup index.
-  // This descriptor cannot replay the original. Only a live send may offer its unsent tail.
+  // The transport descriptor cannot replay the original. Only a live send may offer its unsent tail.
   private temporaryDrafts = new TemporaryDrafts();
-  private transientSend?: { sessionId: string; peer: string; descriptor: string; text: string; allowDraft: boolean };
+  private transientSend?: { sessionId: string; peer: string; descriptor: string; text: string; allowDraft: boolean; sanitizedErrors: boolean };
   private inflight = new Set<string>();
   private queuedInlineWireBytes = 0;
   private lastSent = 0;
@@ -171,13 +170,15 @@ export class QQRuntime {
       permission: config.permission, send: (message: OutgoingMessage & { reasoning?: string }, { signal }: { signal: AbortSignal }) => {
         const deliverySignal = AbortSignal.any([signal, this.signal]);
         const task = this.sending.then(() => {
+          let sanitizedErrors = false;
           if (message.replyTo === undefined && message.text.startsWith('[QQ 临时私聊；正文不留存；')) {
             const pending = this.transientSend;
             if (!pending || pending.sessionId !== message.sessionId || pending.peer !== message.peer || pending.descriptor !== message.text)
               throw new QQError('transient', '临时私聊正文未保留，不能重试原文；请核对已有投递回执。');
             message = { ...message, text: pending.text, transient: true };
+            sanitizedErrors = pending.sanitizedErrors;
           }
-          return this.deliver(message, deliverySignal);
+          return this.deliver(message, deliverySignal, sanitizedErrors);
         });
         // Reserve the same send queue, but acknowledge the final reply independently.
         this.sending = task.then(target => {
@@ -420,7 +421,7 @@ export class QQRuntime {
       return { completion: turn.result.then(report) };
     } catch (error) { release(); throw error; }
   }
-  private async deliver(message: OutgoingMessage, signal: AbortSignal) {
+  private async deliver(message: OutgoingMessage, signal: AbortSignal, sanitizedErrors: boolean) {
     let ledger: Delivery | undefined, failure: unknown, failed = false, freshTarget: string | undefined;
     try { freshTarget = await this.deliverParts(message, signal, value => { ledger = value; }); }
     catch (error) { failed = true; failure = error; }
@@ -443,7 +444,10 @@ export class QQRuntime {
         });
       } catch { this.notice('delivery_memory_unavailable', message.replyTo, '投递事实未能写入会话；不会因此重发。'); }
     }
-    if (failed) throw new QQError(failure instanceof QQError ? failure.code : 'delivery', receipt.summary + ' ' + safeError(failure));
+    if (failed) {
+      if (sanitizedErrors) throw new QQError('delivery', receipt.summary);
+      throw new QQError(failure instanceof QQError ? failure.code : 'delivery', receipt.summary + ' ' + safeError(failure));
+    }
     return freshTarget;
   }
   private async sendReplyReasoning(target: string, reasoning: string, signal: AbortSignal) {
@@ -644,12 +648,17 @@ export class QQRuntime {
       const sourceSessionId = options.acknowledgement || options.transient ? undefined : (await this.channel.context(peer)).id;
       if (options.modelGenerated && options.sessionId) this.modelSend = { sessionId: options.sessionId, peer, text: input.text };
       const text = options.transient ? `[QQ 临时私聊；正文不留存；指纹 ${digest([this.config.accountId, peer, input.messageId, input.text])}]` : input.text;
-      if (options.transient) this.transientSend = { sessionId: options.sessionId!, peer, descriptor: text, text: input.text, allowDraft: !options.acknowledgement };
+      const confirmedChat = options.transient === true && options.modelGenerated === true && !options.acknowledgement && this.channel.supportsConfirmedText === true;
+      if (options.transient) this.transientSend = { sessionId: options.sessionId!, peer, descriptor: text, text: input.text,
+        allowDraft: !options.acknowledgement, sanitizedErrors: confirmedChat };
       this.directTextSource = options.acknowledgement || options.transient ? undefined : {
         messageId: input.messageId, direction: 'out', peer, sessionId: sourceSessionId!, text: input.text,
       };
       try {
-        const result = await this.describeDelivery(await this.channel.send({ peer, messageId: input.messageId, text }, { signal }));
+        // The descriptor remains the dedup key. Only the user-facing model send may add
+        // its original text to the session after the host confirms the complete delivery.
+        const sendOptions = confirmedChat ? { signal, confirmedText: input.text, sanitizedErrors: true as const } : { signal };
+        const result = await this.describeDelivery(await this.channel.send({ peer, messageId: input.messageId, text }, sendOptions));
         if (!options.transient) return result;
         const { text: _descriptor, ...receipt } = result;
         return { ...receipt, transient: true as const };
