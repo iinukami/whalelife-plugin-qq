@@ -42,11 +42,11 @@ test('PID reuse and account switch are rejected before any connection record is 
   await assert.rejects(readFile(join(root, 'data/desktop-attach/selected.json')), { code: 'ENOENT' });
 });
 
-test('closed QQ stays disconnected on reload; corrupted selection is preserved', async () => {
+test('closed QQ reports a recoverable saved-account error on reload; corrupted selection is preserved', async () => {
   const root = await temporaryDirectory('whale-qq-attach-resume-'), signal = controller().signal;
   const attach = new DesktopAttach(root, async () => [processInfo], async () => identity);
   const [candidate] = await attach.list(signal); const selected = await attach.connect(candidate.id, config, signal);
-  assert.equal(await new DesktopAttach(root, async () => []).resume(selected, signal), undefined);
+  await assert.rejects(() => new DesktopAttach(root, async () => []).resume(selected, signal), /已保存的桌面 QQ.*未运行/);
   const file = join(root, 'data/desktop-attach/selected.json'); await writeFile(file, '{bad');
   await assert.rejects(attach.resume(selected, signal), /原文件已保留/); assert.equal(await readFile(file, 'utf8'), '{bad');
 });
@@ -301,6 +301,8 @@ test('new mode permits account selection, keeps legacy defaults and renders vali
   assert.equal(config.accountId, ''); assert.equal(parseConfig({}).connectionMode, 'desktop');
   assert.notEqual(processKey(processInfo), processKey({ ...processInfo, startedAt: 'other' }));
   assert.ok(page.includes('连接所选 QQ')); assert.ok(page.includes('打开桌面 QQ'));
+  assert.ok(script.includes('scanAccounts(true)'));
+  assert.ok(script.includes('v.engine?.accountId||v.accountId'));
   new Function(script);
 });
 

@@ -66,6 +66,8 @@ export async function apply(ctx: Context) {
     }
   };
   const status = () => ({ ...(runtime?.status() ?? { state: engine?.status.state ?? (config.enabled ? 'unconfigured' : 'disabled'), error: engine?.status.error || error, queued: 0, recent: [] }),
+    accountId: runtime?.config.accountId || config.accountId || undefined,
+    connectionMode: config.connectionMode,
     mediaBridge: { active: inboundMedia.active(), mode: builtinGallery ? 'builtin' : 'legacy', enabled: config.galleryEnabled }, ...(engine ? { engine: { ...engine.status } } : {}) });
   try {
     const raw = await ctx.config.read(); config = parseConfig(raw); validateSelections(ctx, config, { checkVision: false });

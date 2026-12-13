@@ -160,7 +160,8 @@ export class DesktopAttach {
     catch (e: any) { if (e.code === 'ENOENT') return; throw new QQError('attach_config', '桌面接入记录损坏，原文件已保留。'); }
     if (saved.version !== 1 || saved.accountId !== config.accountId || !/^ws:\/\/127\.0\.0\.1:\d+\/$/.test(saved.wsUrl) || !/^[a-f0-9]{64}$/.test(saved.accessToken) || !saved.process?.path)
       throw new QQError('attach_config', '桌面接入记录与当前配置不一致，请重新选择账号。');
-    if (!(await this.processes(signal)).some(p => processKey(p) === processKey(saved.process))) return;
+    if (!(await this.processes(signal)).some(p => processKey(p) === processKey(saved.process)))
+      throw new QQError('attach_offline', `已保存的桌面 QQ ${config.accountId || ''} 当前未运行或已经重新启动，请重新打开 QQ 后再连接。`);
     return { ...config, wsUrl: saved.wsUrl, accessToken: saved.accessToken };
   }
 }
