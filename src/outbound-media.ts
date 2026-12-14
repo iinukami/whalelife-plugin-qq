@@ -82,6 +82,11 @@ function result(ledger: Ledger, duplicate = false, error?: string) {
 
 /** Tracks platform media confirmations without storing the original media bytes. */
 export class OutboundMedia {
+  private recent = new Map<string, { id: string; at: number }[]>();
+  recentMemes(userId: string) {
+    const cutoff = Date.now() - 10 * 60_000;
+    return (this.recent.get(userId) ?? []).filter(item => item.at > cutoff).map(item => item.id);
+  }
   private ctx: Context;
   private config: Config;
   private send: (userId: string, message: unknown[], interval: number, signal: AbortSignal, markPending: () => Promise<void>) => Promise<string>;
@@ -179,6 +184,10 @@ export class OutboundMedia {
           ledger.receipts[i] = { state: 'pending' }; await this.ctx.config.save(file, ledger);
         });
         ledger.receipts[i] = { state: 'sent', messageId };
+        if (part.type === 'image' && part.asMeme) {
+          const previous = this.recent.get(userId) ?? [];
+          this.recent.set(userId, [{ id: part.id, at: Date.now() }, ...previous.filter(item => item.id !== part.id)].slice(0, 2));
+        }
         try { await this.ctx.config.save(file, ledger); }
         catch {
           ledger.status = ledger.receipts.every(p => p.state === 'sent') ? 'sent' : 'uncertain';

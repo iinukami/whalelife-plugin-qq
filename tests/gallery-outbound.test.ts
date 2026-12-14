@@ -95,6 +95,116 @@ test('model can select from real gallery, send before final reply, and keep the 
   assert.equal((await status()).sessionId, sessionId); assert.equal((await f.app.memory.readSession(b)).length, 0);
 });
 
+for (const baseline of positiveBaselines) test(`a QQ reply can choose one meme and keeps recent choices local to the friend on ${baseline}`,
+  { timeout: 40000 }, async t => {
+  const { f, gif, ids } = await setup(t, { hostBoot: await baselineBoot(baseline),
+    config: { memeFrequency: 'active', allowedUsers: ['200002', '300003'] } });
+  const ask = (id: string, args: object) => ({ text: '', toolCalls: [
+    { id, name: 'qq_reply_meme', arguments: JSON.stringify(args) },
+  ] });
+  const results: any[] = [];
+  let round = 0;
+  f.setGenerate(async input => {
+    const last = input.messages.at(-1);
+    if (last.role === 'tool') results.push(JSON.parse(last.content).result);
+    switch (++round) {
+      case 1: return ask('find', { query: '开心' });
+      case 2: return ask('pick', { choice: 1 });
+      case 3: return ask('duplicate', { choice: 1 });
+      case 5: return ask('recent', { query: '开心' });
+      case 7: return ask('other-peer', { query: '开心' });
+      default: return { text: '真开心。', toolCalls: [] };
+    }
+  });
+  for (const message_id of [1, 2, 3]) {
+    f.send({ message_id, user_id: message_id === 3 ? 300003 : 200002 });
+    await until(async () => (await f.status()).recent.some((n: any) => n.messageId === String(message_id) && n.status === 'sent'));
+  }
+  const [found, sent, duplicate, recent, other] = results;
+  assert.equal(found.candidates.length, 1);
+  assert.equal(found.candidates[0].choice, 1);
+  assert.equal(found.candidates[0].description, '小猫动态表情');
+  assert.equal(found.candidates[0].animated, true);
+  assert.ok(!JSON.stringify(found).includes(ids[1]));
+  assert.equal(sent.status, 'sent'); assert.equal(sent.confirmed, true);
+  assert.equal(duplicate.confirmed, true); assert.equal(duplicate.duplicate, true);
+  assert.deepEqual(recent.candidates, []);
+  assert.equal(other.candidates[0].description, '小猫动态表情');
+  assert.deepEqual(sends(f).map(c => c.params.message[0].type), ['image', 'text', 'text', 'text']);
+  const image = sends(f)[0].params;
+  assert.equal(String(image.user_id), '200002');
+  assert.equal(image.message[0].data.sub_type, 1);
+  assert.equal(image.message[0].data.file, 'base64://' + gif.toString('base64'));
+});
+
+test('meme search is optional, uses the live QQ turn and never accepts a target or a stale choice', async t => {
+  const { f, sessionId } = await setup(t, { config: { memeFrequency: 'frequent' } });
+  const outside = await f.app.tools.call('qq_reply_meme', { query: '开心' }, { id: sessionId, permission: 'full', channel: 'web' });
+  assert.deepEqual(outside.result.candidates, []);
+  let searches = 0;
+  f.setModelHandler(async (req, res) => {
+    for await (const _ of req) {}
+    searches++;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ data: [{ embedding: [1, 0] }] }));
+  });
+  const attempts = [{ query: '开心', userId: '300003' }, { query: '开心' }, { query: '开心' }, null, { choice: 1 }, null];
+  const outcomes: any[] = [];
+  f.setGenerate(async input => {
+    const last = input.messages.at(-1);
+    if (last.role === 'tool') outcomes.push(JSON.parse(last.content).result);
+    const next = attempts.shift();
+    return next ? { text: '', toolCalls: [{ id: 'pick-' + attempts.length, name: 'qq_reply_meme', arguments: JSON.stringify(next) }] }
+      : { text: '文字接话。', toolCalls: [] };
+  });
+  for (const message_id of [11, 12]) {
+    f.send({ message_id });
+    await until(async () => (await f.status()).recent.some((n: any) => n.messageId === String(message_id) && n.status === 'sent'));
+  }
+  assert.deepEqual(outcomes.map(o => o.candidates.length), [0, 1, 1, 0]);
+  assert.equal(searches, 1);
+  assert.deepEqual(sends(f).map(c => c.params.message[0].type), ['text', 'text']);
+});
+
+test('meme frequency changes and gallery restart update model tools without reconnecting QQ', async t => {
+  const { f } = await setup(t);
+  const socket = f.socket(), connects = f.connects();
+  const descriptions = () => f.app.tools.list().filter((x: any) => x.function.name === 'qq_reply_meme')
+    .map((x: any) => x.function.description);
+  assert.deepEqual(descriptions(), []);
+  for (const [memeFrequency, label] of [['active', '活跃'], ['frequent', '频繁']]) {
+    assert.equal((await f.save({ memeFrequency })).status, 200);
+    await until(() => descriptions().length === 1 && descriptions()[0].includes(label));
+  }
+  const older = await (await f.request('/plugins/qq/config')).json();
+  delete older.config.memeFrequency;
+  older.config.showReplyReasoning = false;
+  const saved = await f.request('/plugins/qq/config', { revision: older.revision, config: older.config });
+  assert.equal((await saved.json()).config.memeFrequency, 'frequent');
+  await f.app.runtime.action('gallery', 'stop');
+  await until(() => descriptions().length === 0);
+  f.send();
+  await until(async () => (await f.status()).recent.some((n: any) => n.status === 'sent'));
+  assert.deepEqual(sends(f).map(c => c.params.message[0].data.text), ['测试回复🙂']);
+  await f.app.runtime.action('gallery', 'start');
+  await until(() => descriptions().length === 1 && descriptions()[0].includes('频繁'));
+  assert.equal((await f.save({ memeFrequency: 'natural' })).status, 200);
+  await until(() => descriptions().length === 0);
+  assert.equal(f.socket(), socket); assert.equal(f.connects(), connects);
+  assert.equal((await f.status()).state, 'online'); assert.equal(sends(f).length, 1);
+});
+
+test('off suppresses unsolicited memes while explicit requests and ordinary pictures still work', async t => {
+  const { f, ids, call } = await setup(t, { config: { memeFrequency: 'off' } });
+  assert.ok(!f.app.tools.list().some((x: any) => x.function.name === 'qq_reply_meme'));
+  assert.equal((await call({})).status, 'blocked');
+  assert.equal((await call({ requested: 'true' })).status, 'blocked');
+  assert.equal(sends(f).length, 0);
+  assert.equal((await call({ requested: true })).confirmed, true);
+  assert.equal((await call({ actionId: 'ordinary', parts: [{ type: 'image', id: ids[0] }] })).confirmed, true);
+  assert.deepEqual(sends(f).map(c => c.params.message[0].data.sub_type), [1, 0]);
+});
+
 test('a model failure after successful image delivery does not resend the image or claim an empty final reply succeeded', async t => {
   const { f, ids, status } = await setup(t); let turn = 0;
   f.setGenerate(async () => turn++ === 0 ? { text: '', toolCalls: [{ id: 'image', name: 'qq_send_gallery', arguments: JSON.stringify({ userId: '200002', actionId: 'gallery-action', parts: [{ type: 'image', id: ids[1] }] }) }] } : { text: '', toolCalls: [] });

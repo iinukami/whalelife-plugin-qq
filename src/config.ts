@@ -44,6 +44,7 @@ export interface Config {
   segmentedReply: SegmentedReply;
   showReplyReasoning: boolean;
   galleryEnabled: boolean;
+  memeFrequency: 'off' | 'natural' | 'active' | 'frequent';
   videoShareFormat: 'card' | 'miniapp';
   mergeIncoming: boolean;
 }
@@ -56,6 +57,7 @@ export const defaults: Config = {
   segmentedReply: segmentationDefaults,
   showReplyReasoning: true,
   galleryEnabled: true,
+  memeFrequency: 'natural',
   videoShareFormat: 'card',
   mergeIncoming: true,
 };
@@ -101,6 +103,8 @@ export function parseConfig(input: unknown): Config {
   cfg.showReplyReasoning = v.showReplyReasoning;
   if (typeof v.galleryEnabled !== 'boolean') throw new QQError('config', '图库使用开关必须为布尔值。');
   cfg.galleryEnabled = v.galleryEnabled;
+  if (!['off', 'natural', 'active', 'frequent'].includes(v.memeFrequency)) throw new QQError('config', '表情包使用频率无效。');
+  cfg.memeFrequency = v.memeFrequency;
   if (!['card', 'miniapp'].includes(v.videoShareFormat)) throw new QQError('config', '视频分享方式无效。');
   cfg.videoShareFormat = v.videoShareFormat;
   if (typeof v.mergeIncoming !== 'boolean') throw new QQError('config', '连续来信合并开关必须为布尔值。');

@@ -21,6 +21,7 @@ import { miniAppFailure, type MiniAppShare, type MiniAppKey, type MiniAppOptions
 import type { PublishPayload, BrowseInput, Interaction, ReferenceInput } from './space/types.ts';
 import { galleryReceiver, apply as legacyGallery, type GalleryService } from './gallery-bridge.ts';
 import { gallerySendingTools } from './gallery-send.ts';
+import { memeReplyTool, type MemeSearch } from './meme-reply.ts';
 
 export async function apply(ctx: Context) {
   let config: Config = { ...defaults }, runtime: QQRuntime | undefined, error = '', revision = randomUUID();
@@ -187,20 +188,37 @@ export async function apply(ctx: Context) {
     },
   };
   ctx.provide('qq', qqService);
+  let refreshMemeTool: (() => void) | undefined;
   const syncGallery = () => {
+    refreshMemeTool = undefined;
     unsubscribeGallery?.(); unsubscribeGallery = undefined;
     if (!builtinGallery || !config.galleryEnabled) return;
-    unsubscribeGallery = ctx.optional<GalleryService>('gallery', binding => {
+    unsubscribeGallery = ctx.optional<GalleryService & MemeSearch>('gallery', binding => {
+      refreshMemeTool = undefined;
       if (!binding) return;
       const disposers: (() => void)[] = [];
       try {
-        const tools = gallerySendingTools(ctx, qqService, binding.service, binding.signal);
+        const tools = gallerySendingTools(ctx, qqService, binding.service, binding.signal, () => config.memeFrequency);
         disposers.push(binding.effect(() => inboundMedia.register(galleryReceiver(binding.service, binding.signal), { signal: binding.signal })));
         for (const tool of tools) disposers.push(binding.effect(() => ctx.tools.register(tool)));
       } catch {
         for (const dispose of disposers.reverse()) dispose();
         ctx.logger.warn('QQ 图库使用暂不可用，聊天和识图继续运行。');
+        return;
       }
+      // Replacing just the suggestion tool preserves pending gallery sends and incoming media.
+      let removeMemeTool: (() => void) | undefined;
+      refreshMemeTool = () => {
+        removeMemeTool?.(); removeMemeTool = undefined;
+        const mode = config.memeFrequency;
+        if (binding.signal.aborted || !config.enabled || config.permission !== 'full' ||
+          (mode !== 'active' && mode !== 'frequent') || typeof binding.service.search !== 'function') return;
+        try {
+          const tool = memeReplyTool(mode, () => runtime, binding.service, binding.signal);
+          removeMemeTool = binding.effect(() => ctx.tools.register(tool));
+        } catch { ctx.logger.warn('QQ 主动表情暂不可用。'); }
+      };
+      refreshMemeTool();
     });
   };
   if (builtinGallery) syncGallery();
@@ -237,18 +255,22 @@ export async function apply(ctx: Context) {
         const token = typeof incoming.accessToken === 'string' ? incoming.accessToken : '';
         if (incoming.wsUrl !== config.wsUrl && config.accessToken && !token && input.clearToken !== true)
           throw new QQError('token', '修改协议端地址时，请重新输入或明确清除令牌。');
-        const next = parseConfig({ showReplyReasoning: config.showReplyReasoning, ...incoming,
+        const next = parseConfig({ showReplyReasoning: config.showReplyReasoning, memeFrequency: config.memeFrequency, ...incoming,
           accessToken: input.clearToken === true ? '' : token || config.accessToken });
         validateSelections(ctx, next, { checkVision: next.visionModelId !== config.visionModelId });
         const galleryChanged = config.galleryEnabled !== next.galleryEnabled;
         if (galleryChanged && !builtinGallery) throw new QQError('config', '旧宿主请在插件管理中启停图库接入。');
-        const liveChange = (galleryChanged || config.showReplyReasoning !== next.showReplyReasoning) &&
-          JSON.stringify({ ...next, galleryEnabled: config.galleryEnabled, showReplyReasoning: config.showReplyReasoning }) === JSON.stringify(config);
+        const frequencyChanged = config.memeFrequency !== next.memeFrequency;
+        const memeToolChanged = frequencyChanged || config.permission !== next.permission || config.enabled !== next.enabled;
+        const liveChange = (galleryChanged || frequencyChanged || config.showReplyReasoning !== next.showReplyReasoning) &&
+          JSON.stringify({ ...next, galleryEnabled: config.galleryEnabled, showReplyReasoning: config.showReplyReasoning,
+            memeFrequency: config.memeFrequency }) === JSON.stringify(config);
         if (!liveChange) await stop();
         signal.throwIfAborted(); ctx.signal.throwIfAborted();
         await ctx.config.save('config.json', next);
         config = next; error = ''; revision = randomUUID();
         if (galleryChanged) syncGallery();
+        else if (memeToolChanged) refreshMemeTool?.();
         if (!liveChange) await start();
       });
       changes = save.catch(() => {}); await save;

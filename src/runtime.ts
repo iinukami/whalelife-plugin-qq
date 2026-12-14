@@ -607,13 +607,16 @@ export class QQRuntime {
         return { userId, nickname: clean(friend?.nickname), remark: clean(friend?.remark), source: 'configured_whitelist' };
       }) };
   }
-  acknowledge(text: string, session: ToolSession) {
+  currentPrivateMessage(session: ToolSession) {
     const incoming = this.incomingBindings.get(session.peer ?? '');
-    // Bind the early reply to this live inbound turn, never a guessed recipient,
-    // Web selection or a queued/new message in the same shared session.
     if (!incoming || session.channel !== 'qq' || session.account !== this.config.accountId
-      || session.peer !== incoming.peer || session.id !== incoming.sessionId || session.sender !== incoming.peer.slice(7))
-      throw new QQError('reply_context', '没有匹配的当前 QQ 来信，未发送接话；网页和自主任务不能使用此入口。');
+      || session.peer !== incoming.peer || session.id !== incoming.sessionId || session.sender !== incoming.peer.slice(7)) return;
+    return incoming;
+  }
+  recentMemes(userId: string) { return this.outboundMedia.recentMemes(userId); }
+  acknowledge(text: string, session: ToolSession) {
+    const incoming = this.currentPrivateMessage(session);
+    if (!incoming) throw new QQError('reply_context', '没有匹配的当前 QQ 来信，未发送接话；网页和自主任务不能使用此入口。');
     return this.sendText({ userId: incoming.peer.slice(7), text,
       messageId: `ack:${digest([this.config.accountId, incoming.peer, incoming.messageId])}` },
     { sessionId: incoming.sessionId, signal: session.signal, modelGenerated: true, transient: session.transientContext === true, acknowledgement: true });

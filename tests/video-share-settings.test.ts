@@ -35,7 +35,21 @@ test('reply reasoning defaults to following the host and requires a boolean over
   assert.throws(() => parseConfig({ showReplyReasoning: 'false' }), /必须为布尔值/);
 });
 
-test('settings round-trip video and public reasoning preferences together without the old persona override', async () => {
+test('meme frequency defaults to natural for existing configurations and accepts only the four displayed values', () => {
+  const select = html.find(n => attr(n, 'id') === 'memeFrequency')!;
+  assert.equal(select.nodeName, 'select');
+  const choices = select.childNodes!.filter(n => n.nodeName === 'option');
+  assert.deepEqual(choices.map(n => attr(n, 'value')), ['off', 'natural', 'active', 'frequent']);
+  assert.deepEqual(choices.map(n => text(n).split(' · ')[0]), ['关闭', '自然', '活跃', '频繁']);
+  for (const schemaVersion of [0, 1, 2, 3]) {
+    assert.equal(parseConfig({ schemaVersion }).memeFrequency, 'natural');
+  }
+  for (const memeFrequency of [true, false, null, '', 'always', ['active']]) {
+    assert.throws(() => parseConfig({ memeFrequency }), /表情包使用频率无效/);
+  }
+});
+
+test('settings round-trip video, meme and public reasoning preferences together without the old persona override', async () => {
   type Control = { value: string; type: string; checked: boolean; onsubmit?: (event: { preventDefault(): void }) => Promise<void>; [key: string]: unknown };
   const control = (type = ''): Control => ({ value: '', type, checked: false, closest: () => ({ style: {} }),
     replaceChildren() {}, add() {}, removeAttribute() {} });
@@ -62,19 +76,26 @@ test('settings round-trip video and public reasoning preferences together withou
   });
   await setImmediate();
   assert.equal(byId('videoShareFormat').value, 'miniapp');
+  assert.equal(byId('memeFrequency').value, 'natural');
   const reasoning = byId('showReplyReasoning');
   assert.equal(reasoning.type, 'checkbox');
   assert.equal(reasoning.checked, true);
   const hint = html.find(n => attr(n, 'id') === 'reasoningHint');
   assert.ok(hint && text(hint).includes('主干开启渠道思考展示'));
-  for (const [choice, display] of [['card', false], ['miniapp', false], ['miniapp', true]] as const) {
+  for (const [choice, display, frequency] of [
+    ['card', false, 'off'], ['miniapp', false, 'active'], ['miniapp', true, 'frequent'], ['card', true, 'natural'],
+  ] as const) {
     byId('videoShareFormat').value = choice;
+    byId('memeFrequency').value = frequency;
     reasoning.checked = display;
     await byId('form').onsubmit!({ preventDefault() {} });
     assert.equal(saved.at(-1)?.videoShareFormat, choice);
     assert.equal(config.videoShareFormat, choice);
     assert.equal('personaId' in saved.at(-1)!, false);
     assert.equal(byId('videoShareFormat').value, choice);
+    assert.equal(saved.at(-1)?.memeFrequency, frequency);
+    assert.equal(config.memeFrequency, frequency);
+    assert.equal(byId('memeFrequency').value, frequency);
     assert.equal(saved.at(-1)?.showReplyReasoning, display);
     assert.equal(config.showReplyReasoning, display);
     assert.equal(reasoning.checked, display);
@@ -82,5 +103,5 @@ test('settings round-trip video and public reasoning preferences together withou
     assert.equal(saved.at(-1)?.galleryEnabled, false);
     assert.equal(byId('notice').textContent, '设置已保存。');
   }
-  assert.equal(saved.length, 3);
+  assert.equal(saved.length, 4);
 });
