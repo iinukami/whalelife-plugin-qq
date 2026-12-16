@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../../whalelife/tests/temporary-directory.ts';
 import { remoteDesktop } from '../src/desktop-attach.ts';
 
-for (const cancel of [false, true]) test(`native helper ${cancel ? 'cancellation' : 'failed probe'} leaves its owned test target alive`, async t => {
+for (const cancel of [false, true]) test(`native helper ${cancel ? 'cancellation' : 'failed probe'} leaves its owned test target alive`, { skip: process.platform !== 'win32' }, async t => {
   const root = await temporaryDirectory('whale-qq-native-');
   let child: ReturnType<typeof spawn> | undefined;
   const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;

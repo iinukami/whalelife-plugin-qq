@@ -8,7 +8,7 @@ import { temporaryDirectory } from '../../whalelife/tests/temporary-directory.ts
 import { desktopConnection } from './desktop-fixture.ts';
 import { fixture, until } from './fixture.ts';
 
-test('desktop reuses a running bridge; disable, reload and stop never close it or replay replies', async t => {
+test('desktop reuses a running bridge; disable, reload and stop never close it or replay replies', { skip: process.platform !== 'win32' }, async t => {
   // No native vendor is in this fixture: connecting must not launch any QQ process.
   const f = await fixture(t, { config: { connectionMode: 'desktop' }, preparePlugin: desktopConnection });
   await f.online();
@@ -35,7 +35,7 @@ test('desktop reuses a running bridge; disable, reload and stop never close it o
   assert.ok(!f.calls.some(c => /login|logout/.test(c.action) && c.action !== 'get_login_info'));
 });
 
-test('desktop mode without QQ waits for the desktop and never starts independent login', async t => {
+test('desktop mode without QQ waits for the desktop and never starts independent login', { skip: process.platform !== 'win32' }, async t => {
   const f = await fixture(t, { config: { connectionMode: 'desktop' } });
   await until(async () => ['connecting', 'disconnected'].includes((await f.status()).state));
   assert.equal(f.connects(), 0); assert.equal((await f.status()).engine, undefined);

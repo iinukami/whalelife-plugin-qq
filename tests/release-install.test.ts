@@ -17,6 +17,7 @@ const packagePath = resolve(process.env.QQ_RELEASE_TEST_PACKAGE ?? fileURLToPath
 const sourceHost = fileURLToPath(new URL('../../whalelife', import.meta.url));
 const baselines = [
   { name: 'current', ref: 'HEAD', supported: true },
+  { name: 'released v0.1.3', ref: 'refs/tags/v0.1.3^{commit}', expected: 'f357d8f8dafeaa33e75a1dacb699b0ce2fd750f5', supported: true },
   { name: 'first active-persona host', ref: 'eb229985f59a12c82b326da0bc114b0bd55b3390', supported: true },
   { name: 'released v0.1.2', ref: 'refs/tags/v0.1.2^{commit}', expected: '7e7a5cb398c1b77c5970043bfb0ce809cfb5f790', supported: false },
   { name: 'former minimum', ref: 'refs/tags/213b52b^{commit}', expected: '7c8e3898b2bc7cb0b892eb0ab2feec0ca9c8aaf0', supported: false },
@@ -29,6 +30,8 @@ async function verifyRelease(root: string): Promise<Build> {
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   assert.equal(build.name, 'whalelife-plugin-qq');
   assert.equal(build.version, pkg.version);
+  assert.equal(build.platform, process.platform + '-' + process.arch);
+  if (process.platform === 'linux') assert.equal(build.mode, 'external');
   assert.ok(build.mode === 'desktop' || build.mode === 'external');
   delete actual['BUILD.json'];
   assert.deepEqual(actual, build.files, 'All release files, including vendor and dependencies, must match BUILD exactly');

@@ -12,7 +12,7 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 const sends = (f: Fixture) => f.calls.filter(c => c.action === 'send_private_msg');
 const split = { ...segmentationDefaults, enabled: true, interval: '0,0', maxLength: 32000 };
 async function prepare(root: string) {
-  await cp(new URL('../../whalelife-plugin-gallery/dist/gallery', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), join(root, 'plugins/gallery'), { recursive: true });
+  await cp(new URL('../../whalelife-plugin-gallery/dist/gallery', import.meta.url), join(root, 'plugins/gallery'), { recursive: true });
   await mkdir(join(root, 'plugins/gallery/data'), { recursive: true });
   await writeFile(join(root, 'plugins/gallery/data/config.json'), JSON.stringify({ schemaVersion: 1, visionModelId: 'vision', embeddingModelId: 'embedding', topK: 5, allowOriginals: false }));
   const path = join(root, 'config/config.json'), config = JSON.parse(await readFile(path, 'utf8'));

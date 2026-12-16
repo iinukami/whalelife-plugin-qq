@@ -48,8 +48,9 @@ export interface Config {
   videoShareFormat: 'card' | 'miniapp';
   mergeIncoming: boolean;
 }
+export const externalOnly = process.platform === 'linux';
 export const defaults: Config = {
-  schemaVersion: 3, enabled: false, connectionMode: 'desktop', qqPath: '', wsUrl: '', accessToken: '', accountId: '', allowedUsers: [],
+  schemaVersion: 3, enabled: false, connectionMode: externalOnly ? 'external' : 'desktop', qqPath: '', wsUrl: '', accessToken: '', accountId: '', allowedUsers: [],
   permission: 'off', visionModelId: '', speechMode: 'platform', sttModelId: '',
   requestTimeoutMs: 30000, reconnectMaxMs: 30000, minReplyIntervalMs: 1500,
   maxMessageChars: 16000, maxMediaBytes: 20 * 1024 * 1024, maxMediaItems: 8,

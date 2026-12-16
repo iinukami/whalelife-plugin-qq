@@ -298,9 +298,10 @@ test('existing owned bridge is reused; foreign bridge and changed account do not
 });
 
 test('new mode permits account selection, keeps legacy defaults and renders valid script', () => {
-  assert.equal(config.accountId, ''); assert.equal(parseConfig({}).connectionMode, 'desktop');
+  const linux = process.platform === 'linux';
+  assert.equal(config.accountId, ''); assert.equal(parseConfig({}).connectionMode, linux ? 'external' : 'desktop');
   assert.notEqual(processKey(processInfo), processKey({ ...processInfo, startedAt: 'other' }));
-  assert.ok(page.includes('连接所选 QQ')); assert.ok(page.includes('打开桌面 QQ'));
+  assert.equal(page.includes('连接所选 QQ'), !linux); assert.equal(page.includes('打开桌面 QQ'), !linux);
   new Function(script);
 });
 

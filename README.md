@@ -2,6 +2,14 @@
 
 QQ 私聊接入，复用 WhaleLife 的模型配置、人格、会话与记忆。支持白名单、文字分段、图片理解、语音转写、图库收藏和发送。QQ 空间由独立仓库提供，本仓库不包含空间插件的工具、设置页、回执存储或自主行为。
 
+## Linux x64 和 ARM64
+
+Linux 使用外部 OneBot v11 服务。请先在本机或其他设备运行兼容的协议端，登录机器人账号，并启用同时提供 API 和事件的正向 WebSocket。仅登录手机 QQ 无法提供该接口。Linux 包不含桌面接入、扫码托管或 NapCat，不负责启动和关闭协议端。
+
+1. 在 QQ 设置中填写协议端地址。本机回环地址可用 `ws://127.0.0.1:3001/`，端口以协议端配置为准。容器内的回环地址指向容器自身。局域网和其他远程地址需要 `wss://`。访问令牌单独填写。
+2. 填写协议端实际登录的机器人 QQ 号和好友白名单，开启私聊后保存。若从 Windows 迁入桌面或托管配置，插件保持离线，直到手动配置并保存。切换前请备份原配置。
+3. 协议端须能查询登录账号、上报好友私聊，并在发送成功时返回消息 ID。图片需提供内联数据或允许访问的下载地址，无法读取另一台设备上的本地文件路径。语音转写、发送语音条和小程序卡片还取决于协议端的支持。
+
 WhaleLife 交流 QQ 群：**962935021**
 
 0.19.0 新增供插件调用的统一视频分享服务 `sendVideoShare`。在 QQ 设置的「视频分享方式」中选择图文卡或小程序，默认图文卡：将封面、标题、描述和完整视频链接作为一条普通 QQ 图文消息发送。点击文字链接打开视频网页，图片本身不是可点击跳转的 ARK 卡片。封面获取失败时，在提交前改为发送完整文字链接；已经提交后不会补发。公开参数、回执和消费者迁移见 [视频分享契约](VIDEO-SHARING.md)。
@@ -126,6 +134,8 @@ npm run build -- --desktop
 
 普通 `npm run build` 生成外部 OneBot 模式包，不带 NapCat 或 Frida 原生绑定。普通包适合已有兼容 OneBot 服务的用户，不能代替完整桌面包。两种构建都在独占空目录中按源码依赖锁安装、核对白名单和摘要，再替换 `dist/qq/`；失败保留旧产物，普通重建会剔除先前桌面包的组件。构建只操作源码仓库的产物目录，不清理正式安装。
 
+Linux 原生构建自动选择当前架构。使用 Node.js 24 和 npm 11，执行 `npm ci --ignore-scripts` 后也可指定 `npm run build -- --target=linux-x64` 或 `npm run build -- --target=linux-arm64`。每次构建都会替换 `dist/qq/`，分架构留存并核对 `BUILD.json` 的 `platform` 和 `mode`。同一架构包同时包含 glibc 和 musl 版 sharp、libvips。请在目标系统验证安装、媒体解码和收发。Windows 桌面包仍使用 `--desktop`。
+
 NapCat、QQ 和 Frida 各自沿用原许可，不按本仓库 AGPL 重新授权；NapCat 原许可包含非商业及再分发条件，详见 [第三方说明](THIRD_PARTY_NOTICES.md) 和 [原许可证](third-party/napcat/LICENSE)。桌面包及两个原包由统一发布流程审核后上传，源码 Git 仓库不收录第三方二进制、登录资料或组件压缩包。
 
 旧版图库桥接的显式迁移脚本为 `scripts/gallery-migration.mjs`；先以不带 `--apply` 的方式预览，再按需要执行并保留备份。它不属于图库插件源码。
@@ -149,6 +159,7 @@ cd whalelife-plugin-qq
 npm ci --ignore-scripts
 npm run build
 npm run check
+# 仅 Windows x64 需要准备桌面测试组件
 npm run prepare:attach
 npm test
 ```

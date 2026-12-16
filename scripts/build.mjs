@@ -12,9 +12,9 @@ import { ensurePlainDirectory, fileInventory, inventoryDigest } from './vendor-p
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const legal = ['LICENSE', 'LICENSE-ADDITIONAL', 'NOTICE.md', 'THIRD_PARTY_NOTICES.md'];
-const copied = ['plugin.yaml', 'README.md', 'MINIAPP-SHARING.md', 'VIDEO-SHARING.md', 'TEXT-DELIVERY.md',
-  ...legal, 'engine.lock.json', 'desktop-engine.lock.json', 'attach-engine.lock.json',
-  'scripts/gallery-migration.mjs', 'sub/gallery/plugin.yaml',
+const common = ['plugin.yaml', 'README.md', 'MINIAPP-SHARING.md', 'VIDEO-SHARING.md', 'TEXT-DELIVERY.md',
+  ...legal, 'scripts/gallery-migration.mjs', 'sub/gallery/plugin.yaml'];
+const windows = ['engine.lock.json', 'desktop-engine.lock.json', 'attach-engine.lock.json',
   'managed/bootstrap.cjs', 'managed/windows-job.cs', 'managed/windows-job.ps1',
   'attach/worker.mjs', 'attach/agent.cjs', 'attach/diagnostics.cjs', 'attach/napi.js', 'attach/FRIDA-COPYING.txt', 'attach/THIRD-PARTY.md',
   'third-party/napcat/LICENSE', 'third-party/napcat/INTEGRITY.json'];
@@ -42,16 +42,18 @@ async function copy(root, stage, name, expected) {
   await copyFile(source, join(stage, name));
   if (expected && digest(await readFile(join(stage, name))) !== expected) throw Error('Package changed during copy: ' + name);
 }
-export function releaseMetadata(pkg, sourceLock) {
+export function releaseMetadata(pkg, sourceLock, linux = false) {
   if (sourceLock.lockfileVersion !== 3 || sourceLock.version !== pkg.version ||
       JSON.stringify(sourceLock.packages[''].dependencies) !== JSON.stringify(pkg.dependencies))
     throw Error('Source package and dependency lock disagree');
+  const dependencies = { ...pkg.dependencies };
+  if (linux) delete dependencies.frida;
   const manifest = { name: pkg.name, version: pkg.version, license: pkg.license, private: true,
-    type: 'module', engines: pkg.engines, dependencies: pkg.dependencies,
+    type: 'module', engines: pkg.engines, dependencies,
     ...(pkg.overrides ? { overrides: pkg.overrides } : {}) };
   const lock = structuredClone(sourceLock);
   lock.packages[''] = { name: pkg.name, version: pkg.version, license: pkg.license,
-    engines: pkg.engines, dependencies: pkg.dependencies };
+    engines: pkg.engines, dependencies };
   return { manifest, lock };
 }
 export async function desktopFiles(root, stage) {
@@ -90,7 +92,55 @@ async function removeStage(path, parent) {
   if (!info.isDirectory() || info.isSymbolicLink()) throw Error('Build directory became a link');
   await rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
-export async function buildRelease(root, desktop = false) {
+function installLocked(directory, flags) {
+  const npm = process.env.npm_execpath || (process.platform === 'win32'
+    ? resolve(process.execPath, '..', 'node_modules/npm/bin/npm-cli.js') : undefined);
+  const args = ['ci', '--omit=dev', '--include=optional', '--ignore-scripts', '--no-audit', '--no-fund', '--bin-links=false', ...flags];
+  const installed = spawnSync(npm ? process.execPath : 'npm', npm ? [npm, ...args] : args,
+    { cwd: directory, stdio: 'inherit', windowsHide: true, timeout: 300000 });
+  if (installed.error || installed.status !== 0) throw Error('Locked release dependency installation failed', { cause: installed.error });
+}
+
+// The store identifies OS and CPU only. Ship both native backends for Ubuntu and Alpine.
+async function installLinux(stage, parent, arch) {
+  const flags = ['--os=linux', '--cpu=' + arch];
+  installLocked(stage, [...flags, '--libc=glibc']);
+  const extra = await mkdtemp(join(parent, '.qq-musl-'));
+  try {
+    for (const name of ['package.json', 'package-lock.json']) await copy(stage, extra, name);
+    installLocked(extra, [...flags, '--libc=musl']);
+    for (const name of Object.keys(await fileInventory(extra))) {
+      if (name.startsWith('node_modules/@img/sharp-linuxmusl-' + arch + '/') ||
+          name.startsWith('node_modules/@img/sharp-libvips-linuxmusl-' + arch + '/')) await copy(extra, stage, name);
+    }
+  } finally { await removeStage(extra, parent); }
+}
+
+export function verifyLinuxFiles(files, arch) {
+  const names = Object.keys(files);
+  const expected = new Set();
+  for (const variant of ['linux-', 'linuxmusl-']) {
+    const suffix = variant + arch;
+    for (const [module, extension] of [['sharp-', /\.node$/], ['sharp-libvips-', /\.so(\.\d+)*$/]]) {
+      const prefix = 'node_modules/@img/' + module + suffix + '/';
+      expected.add(prefix);
+      if (!names.some(name => name.startsWith(prefix) && extension.test(name)))
+        throw Error('Missing native runtime: ' + prefix);
+    }
+  }
+  for (const name of names) {
+    if (/^(attach|managed|vendor|node_modules\/frida)\/|\.(exe|dll|ps1)$/i.test(name))
+      throw Error('Unexpected desktop component in Linux package');
+    if (/\.(node|dylib|so(\.\d+)*)$/.test(name) && !expected.has(name.split('/').slice(0, 3).join('/') + '/'))
+      throw Error('Unexpected native runtime: ' + name);
+  }
+}
+
+export async function buildRelease(root, desktop = false, platform = process.platform + '-' + process.arch) {
+  const linux = /^linux-(x64|arm64)$/.exec(platform);
+  if ((desktop && platform !== 'win32-x64') || (!linux && (platform.startsWith('linux-') || platform !== process.platform + '-' + process.arch)))
+    throw Error('Unsupported build target: ' + platform);
+  const copied = linux ? common : [...common, ...windows];
   root = resolve(root);
   await ensurePlainDirectory(root);
   const parent = join(root, 'dist'), target = join(parent, 'qq');
@@ -105,7 +155,7 @@ export async function buildRelease(root, desktop = false) {
     const pkg = JSON.parse(await readFile(await regularFile(root, 'package.json'), 'utf8'));
     const sourceLockBytes = await readFile(await regularFile(root, 'package-lock.json'), 'utf8');
     const sourceLock = JSON.parse(sourceLockBytes);
-    const { manifest, lock } = releaseMetadata(pkg, sourceLock);
+    const { manifest, lock } = releaseMetadata(pkg, sourceLock, !!linux);
     for (const name of copied) await copy(root, stage, name);
     await build({ absWorkingDir: root, entryPoints: ['src/index.ts'], outfile: join(stage, 'main.js'), bundle: true,
       platform: 'node', format: 'esm', target: 'node24', packages: 'external', sourcemap: false });
@@ -116,18 +166,17 @@ export async function buildRelease(root, desktop = false) {
     await writeFile(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     const lockBytes = JSON.stringify(lock, null, 2) + '\n';
     await writeFile(join(stage, 'package-lock.json'), lockBytes);
-    const npm = resolve(process.execPath, '..', 'node_modules/npm/bin/npm-cli.js');
-    const installed = spawnSync(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--bin-links=false'],
-      { cwd: stage, stdio: 'inherit', windowsHide: true, timeout: 300000 });
-    if (installed.error || installed.status !== 0) throw Error('Locked release dependency installation failed', { cause: installed.error });
+    if (linux && manifest.dependencies.sharp) await installLinux(stage, parent, linux[1]);
+    else installLocked(stage, []);
     if (await readFile(join(stage, 'package-lock.json'), 'utf8') !== lockBytes) throw Error('Release lock changed during installation');
     const vendor = desktop ? await desktopFiles(root, stage) : [];
     const allowed = new Set([...copied, ...generated, ...vendor]);
     const files = await fileInventory(stage);
+    if (linux && manifest.dependencies.sharp) verifyLinuxFiles(files, linux[1]);
     for (const name of Object.keys(files)) if (!allowed.has(name) && !name.startsWith('node_modules/')) throw Error('Unexpected release file: ' + name);
     for (const name of allowed) if (!files[name]) throw Error('Missing release file: ' + name);
     await writeFile(join(stage, 'BUILD.json'), JSON.stringify({ name: pkg.name, version: pkg.version,
-      mode: desktop ? 'desktop' : 'external', platform: process.platform + '-' + process.arch,
+      mode: desktop ? 'desktop' : 'external', platform,
       sourceLockSha256: digest(sourceLockBytes), files }, null, 2) + '\n');
     if (await readFile(join(root, 'package-lock.json'), 'utf8') !== sourceLockBytes) throw Error('Source lock changed during build; retry with a stable checkout');
     // Publish only after every check succeeds. The old output is never an input.
@@ -146,6 +195,8 @@ export async function buildRelease(root, desktop = false) {
   }
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  if (process.argv.slice(2).some(arg => arg !== '--desktop')) throw Error('Usage: node scripts/build.mjs [--desktop]');
-  await buildRelease(repo, process.argv.includes('--desktop'));
+  const arg = process.argv[2];
+  if (process.argv.length > 3 || (arg !== undefined && arg !== '--desktop' && !/^--target=linux-(x64|arm64)$/.test(arg)))
+    throw Error('Usage: node scripts/build.mjs [--desktop | --target=linux-x64 | --target=linux-arm64]');
+  await buildRelease(repo, arg === '--desktop', arg?.startsWith('--target=') ? arg.slice(9) : undefined);
 }

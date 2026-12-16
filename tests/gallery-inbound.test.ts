@@ -22,7 +22,7 @@ async function gif() {
   return sharp(raw, { raw: { width: 8, height: 16, channels: 3, pageHeight: 8 } }).gif().toBuffer();
 }
 async function realGallery(root: string) {
-  await cp(new URL('../../whalelife-plugin-gallery/dist/gallery', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), join(root, 'plugins/gallery'), { recursive: true });
+  await cp(new URL('../../whalelife-plugin-gallery/dist/gallery', import.meta.url), join(root, 'plugins/gallery'), { recursive: true });
   await mkdir(join(root, 'plugins/gallery/data'), { recursive: true });
   await writeFile(join(root, 'plugins/gallery/data/config.json'), JSON.stringify({ schemaVersion: 1, visionModelId: 'vision', embeddingModelId: 'embedding', topK: 5, allowOriginals: false }));
   const path = join(root, 'config/config.json'), config = JSON.parse(await readFile(path, 'utf8'));

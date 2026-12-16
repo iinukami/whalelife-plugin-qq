@@ -1,9 +1,10 @@
-import { test } from 'node:test';
+import { test as run } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, cp, readFile, writeFile, access } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fixture, until } from './fixture.ts';
+const test = process.platform === 'win32' ? run : run.skip;
 const alive=(pid:number)=>{try{process.kill(pid,0);return true}catch{return false}};
 async function fakeEngine(root:string) {
   const base=join(root,'vendor/napcat'); await mkdir(base,{recursive:true});

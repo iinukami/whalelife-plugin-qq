@@ -10,7 +10,7 @@ import { until } from './fixture.ts';
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test('desktop default and v1 migration preserve old connection and credentials', () => {
-  assert.equal(parseConfig({}).connectionMode, 'desktop');
+  assert.equal(parseConfig({}).connectionMode, process.platform === 'linux' ? 'external' : 'desktop');
   const old = parseConfig({ schemaVersion: 1, enabled: true, wsUrl: 'ws://127.0.0.1:3001/', accessToken: 'secret', accountId: '100001', allowedUsers: ['200002'], personaId: 'a' });
   assert.equal(old.connectionMode, 'external'); assert.equal(old.accessToken, 'secret');
   assert.doesNotThrow(() => parseConfig({ enabled: true, connectionMode: 'managed', personaId: 'a', allowedUsers: ['200002'] }));
@@ -18,7 +18,7 @@ test('desktop default and v1 migration preserve old connection and credentials',
   assert.equal(quoteWindows('a b\\'), '"a b\\\\"');
 });
 
-test('Windows owned job stops its entire process tree and leaves an unrelated process alive', { timeout: 20000 }, async t => {
+test('Windows owned job stops its entire process tree and leaves an unrelated process alive', { skip: process.platform !== 'win32', timeout: 20000 }, async t => {
   const root = await temporaryDirectory('whale-qq-plugin-job-');
   const owned = new OwnedProcess(resolve('.'));
   const unrelated = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
@@ -34,7 +34,7 @@ test('Windows owned job stops its entire process tree and leaves an unrelated pr
   assert.ok(alive(unrelated.pid!));
 });
 
-test('abrupt owner death closes stdin lease and kills the owned engine without PID scans', { timeout: 20000 }, async t => {
+test('abrupt owner death closes stdin lease and kills the owned engine without PID scans', { skip: process.platform !== 'win32', timeout: 20000 }, async t => {
   const root = await temporaryDirectory('whale-qq-plugin-orphan-');
   const script = join(root, 'owner.ts'), marker = join(root, 'engine.pid');
   await writeFile(script, `import {OwnedProcess} from ${JSON.stringify(new URL('../src/managed-engine.ts', import.meta.url).href)};const p=new OwnedProcess(${JSON.stringify(resolve('.'))});p.start(process.execPath,['-e',${JSON.stringify(`require('fs').writeFileSync(${JSON.stringify(marker)},String(process.pid));setInterval(()=>{},1000)`)}],${JSON.stringify(root)},{},()=>{});setInterval(()=>{},1000);`);

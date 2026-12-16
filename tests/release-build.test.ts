@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { temporaryDirectory } from './temporary-directory.ts';
 // Build scripts are JavaScript so they can run before development TypeScript setup.
 // @ts-expect-error local build script has no declaration file
-import { buildRelease, releaseMetadata, desktopFiles } from '../scripts/build.mjs';
+import { buildRelease, releaseMetadata, desktopFiles, verifyLinuxFiles } from '../scripts/build.mjs';
 const source = fileURLToPath(new URL('../', import.meta.url));
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 async function fixture() {
@@ -63,8 +63,9 @@ test('release construction refuses redirected output and input paths without alt
   assert.equal(await readFile(join(outside, 'keep.txt'), 'utf8'), 'KEEP');
   assert.deepEqual(await readdir(outside), ['keep.txt']);
   const inputRoot = await fixture();
-  await rename(join(inputRoot, 'attach'), join(inputRoot, 'saved-attach'));
-  await symlink(outside, join(inputRoot, 'attach'), process.platform === 'win32' ? 'junction' : 'dir');
+  const dir = process.platform === 'linux' ? 'scripts' : 'attach';
+  await rename(join(inputRoot, dir), join(inputRoot, 'saved-' + dir));
+  await symlink(outside, join(inputRoot, dir), process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(buildRelease(inputRoot), /directory|path/i);
   assert.deepEqual(await readdir(outside), ['keep.txt']);
   assert.deepEqual(await readdir(join(inputRoot, 'dist')), []);
@@ -79,6 +80,34 @@ test('release metadata preserves locked dependency records and overrides without
   assert.equal(lock.packages[''].devDependencies, undefined);
   assert.deepEqual(input.packages[''].devDependencies, { dev: '1' });
   assert.throws(() => releaseMetadata({ ...pkg, dependencies: { a: '2' } }, input), /disagree/);
+});
+test('both Linux targets omit Windows helpers and reject missing or wrong native dependencies', async () => {
+  const root = await fixture();
+  const pkg = { version: '1.0.0', dependencies: { frida: '1', sharp: '2' } };
+  const lock = { lockfileVersion: 3, version: pkg.version, packages: { '': pkg } };
+  const linux = releaseMetadata(pkg, lock, true);
+  assert.deepEqual(linux.manifest.dependencies, { sharp: '2' });
+  assert.deepEqual(linux.lock.packages[''].dependencies, linux.manifest.dependencies);
+  assert.equal(releaseMetadata(pkg, lock).manifest.dependencies.frida, '1');
+  for (const arch of ['x64', 'arm64']) {
+    const target = 'linux-' + arch;
+    const dir = await buildRelease(root, false, target);
+    const build = JSON.parse(await readFile(join(dir, 'BUILD.json'), 'utf8'));
+    assert.equal(build.platform, target);
+    assert.equal(build.mode, 'external');
+    assert.ok(!Object.keys(build.files).some(name => /^(attach|managed|vendor)\//.test(name)));
+    await assert.rejects(buildRelease(root, true, target), /Unsupported/);
+    const files = { ...build.files };
+    for (const variant of ['linux-', 'linuxmusl-']) {
+      files['node_modules/@img/sharp-' + variant + arch + '/lib/sharp.node'] = 'test';
+      assert.throws(() => verifyLinuxFiles(files, arch), /Missing native/);
+      files['node_modules/@img/sharp-libvips-' + variant + arch + '/lib/libvips.so.1'] = 'test';
+    }
+    verifyLinuxFiles(files, arch);
+    assert.throws(() => verifyLinuxFiles({ ...files, 'node_modules/@img/sharp-linux-ia32/lib/extra.node': 'test' }, arch), /Unexpected native/);
+    assert.throws(() => verifyLinuxFiles(files, arch === 'x64' ? 'arm64' : 'x64'), /Missing native/);
+    assert.throws(() => verifyLinuxFiles({ ...files, 'managed/helper.exe': 'test' }, arch), /Unexpected desktop/);
+  }
 });
 test('desktop copying excludes unlisted files and reconstructs public manifest metadata',
   { skip: process.platform !== 'win32' || process.arch !== 'x64' }, async () => {
