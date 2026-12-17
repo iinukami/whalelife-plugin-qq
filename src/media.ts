@@ -8,10 +8,12 @@ import type { OneBot } from './onebot.ts';
 import { object, QQError, type Config } from './config.ts';
 import { faceText, segments, imageSource, inlineSize, type PrivateEvent, type Segment } from './messages.ts';
 import { sharedVideoText } from './inbound-share.ts';
+import type { ReadVideo, VideoResult } from './inbound-video.ts';
 import { imageFrames, inspectImage, maxChannelBytes, maxChannelImages, type QQChannelImage } from './channel-images.ts';
 export type { QQChannelImage } from './channel-images.ts';
 
 type OfferImage = (bytes: Buffer, mime: string, index: number) => Promise<string>;
+type VideoNote = { label: string; text: string; mediaRef?: string; release?: () => void };
 
 export class MediaReader {
   private ctx: Context;
@@ -41,7 +43,8 @@ export class MediaReader {
     }
     return Buffer.concat(chunks);
   }
-  private async download(raw: unknown): Promise<Buffer> {
+  private async download(raw: unknown, parent = this.signal): Promise<Buffer> {
+    parent.throwIfAborted();
     if (typeof raw !== 'string') throw new QQError('media_url', '协议端未提供可读取的媒体地址。');
     if (raw.startsWith('base64://')) {
       inlineSize(raw, this.config.maxMediaBytes);
@@ -51,7 +54,7 @@ export class MediaReader {
     try { url = new URL(raw); } catch { throw new QQError('media_url', '媒体地址无效；不接受本地文件路径。'); }
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || !this.config.mediaHosts.some(h => url.hostname === h || url.hostname.endsWith('.' + h)))
       throw new QQError('media_host', `媒体来源 ${url.hostname || '（无域名）'} 未在允许的域名列表中，或地址格式不受支持；未调用识别模型。`);
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(this.config.requestTimeoutMs)]);
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(this.config.requestTimeoutMs)]);
     const response = await httpFetch(url, { signal, redirect: 'error' });
     return this.limited(response, this.config.maxMediaBytes, signal);
   }
@@ -160,10 +163,26 @@ export class MediaReader {
     if (typeof response.text !== 'string' || !response.text.trim()) throw new QQError('stt_empty', '语音识别模型未返回文字。');
     return response.text.slice(0, 16000);
   }
+  private async video(data: Record<string, unknown>, read: ReadVideo, slots: number, budget: number): Promise<VideoResult> {
+    return read(async signal => {
+      let raw = imageSource(data);
+      if (!raw && typeof data.file === 'string' && /^https?:\/\//i.test(data.file)) raw = data.file;
+      if (!raw) {
+        const id = data.file_id ?? data.file;
+        const key = Number.isSafeInteger(id) ? String(id) : id;
+        if (typeof key !== 'string' || !key || key.length > 4096 || /^(?:[a-z]+:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(key))
+          throw new QQError('media_url', '缺少可读取的视频标识。');
+        const file = await this.bot.request('get_file', { file_id: key, file: key }, signal);
+        raw = typeof file.base64 === 'string' && file.base64 ? 'base64://' + file.base64 : imageSource(file) ?? file.file;
+      }
+      return this.download(raw, signal);
+    }, slots, budget, this.signal);
+  }
   private async messageParts<T>(event: PrivateEvent,
-    image: (data: Record<string, unknown>, index: number, label: string, quote: boolean) => T | Promise<T>): Promise<(string | T)[]> {
+    image: (data: Record<string, unknown>, index: number, label: string, quote: boolean) => T | Promise<T>,
+    video?: (data: Record<string, unknown>, quote: boolean) => T | Promise<T>): Promise<(string | VideoNote | T)[]> {
     let media = 0, imageIndex = 0;
-    const text: (string | T)[] = [];
+    const text: (string | VideoNote | T)[] = [];
     const render = async (parts: Segment[], quote = false, sourceMessageId = event.messageId): Promise<void> => {
       for (const segment of parts) {
         this.signal.throwIfAborted();
@@ -185,6 +204,10 @@ export class MediaReader {
         } else if (type === 'image' || type === 'mface') {
           if (++media > this.config.maxMediaItems) throw new QQError('media_count', '媒体数量超过限制。');
           text.push(await image(data, imageIndex++, '图片／表情包识别', quote));
+        } else if (type === 'video') {
+          if (!video) { text.push({ label: '视频', text: '视听理解暂不可用，未读取视频内容' }); continue; }
+          if (++media > this.config.maxMediaItems) throw new QQError('media_count', '媒体数量超过限制。');
+          text.push(await video(data, quote));
         } else if (type === 'record') {
           if (++media > this.config.maxMediaItems) throw new QQError('media_count', '媒体数量超过限制。');
           text.push(`[语音转写：${await this.audio(data, sourceMessageId)}]`);
@@ -207,35 +230,71 @@ export class MediaReader {
     await render(event.segments);
     return text;
   }
-  private validateText(text: string, hasImages = false) {
+  private join(parts: (string | VideoNote)[], hasImages = false) {
+    // Keep the user's words and ordinary media intact. Never split a session-bound reference.
+    const fixed = parts.filter(part => typeof part === 'string').join('');
+    let remaining = Math.min(16000, this.config.maxMessageChars) - fixed.length;
+    let videos = parts.filter(part => typeof part !== 'string').length;
+    const text = parts.map(part => {
+      if (typeof part === 'string') return part;
+      const limit = Math.floor(remaining / videos--);
+      const label = '[' + part.label;
+      let ref = part.mediaRef ? '；可按时间查看，临时引用 mediaRef=' + part.mediaRef : '';
+      if (ref && label.length + ref.length + 3 > limit) { part.release?.(); ref = ''; }
+      const space = limit - label.length - ref.length - 2;
+      if (space < 1) return '';
+      const note = part.text.length <= space ? part.text : part.text.slice(0, space - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
+      const value = label + '：' + note + ref + ']';
+      remaining -= value.length;
+      return value;
+    }).join('');
     if (!text.trim() && !hasImages) throw new QQError('empty_message', '没有可处理的消息内容。');
     if (Array.from(text).length > this.config.maxMessageChars) throw new QQError('message_size', '消息内容超过当前长度限制。');
     return text;
   }
-  async normalize(event: PrivateEvent, offer?: OfferImage): Promise<string> {
-    const parts = await this.messageParts(event, async (data, index, label) => {
+  async normalize(event: PrivateEvent, offer?: OfferImage, video?: ReadVideo): Promise<string> {
+    const parts = await this.messageParts<string | VideoNote>(event, async (data, index, label) => {
       const description = await this.image(data, offer ? (bytes, mime) => offer(bytes, mime, index) : undefined);
       return `[${label}：${description}]`;
-    });
-    return this.validateText(parts.join(''));
+    }, video && (async data => {
+      const result = await this.video(data, video, 8, maxChannelBytes);
+      let description = '';
+      if (result.images.length) {
+        try { description = '；画面描述：' + await this.describeImages(result.images, this.signal); }
+        catch { this.signal.throwIfAborted(); description = '；辅助看图未能描述画面'; }
+      }
+      return { label: '视频', text: result.text + description, mediaRef: result.mediaRef, release: result.release };
+    }));
+    return this.join(parts);
   }
-  async normalizeNative(event: PrivateEvent, offer?: OfferImage): Promise<{text: string; images: QQChannelImage[]}> {
-    const parts = await this.messageParts(event, (data, index, _label, quote) => ({ data, index, quote }));
-    let remaining = parts.filter(part => typeof part !== 'string').length;
+  async normalizeNative(event: PrivateEvent, offer?: OfferImage, video?: ReadVideo): Promise<{text: string; images: QQChannelImage[]}> {
+    type Part = { data: Record<string, unknown>; quote: boolean } & ({ index: number } | { video: ReadVideo });
+    const parts = await this.messageParts<Part>(event, (data, index, _label, quote) => ({ data, index, quote }),
+      video && ((data, quote) => ({ data, quote, video })));
+    let remaining = parts.filter(part => typeof part !== 'string' && 'data' in part).length;
     if (remaining > maxChannelImages) throw new QQError('media_count', '单条消息图片数量超过主模型的限制。');
     let bytesLeft = maxChannelBytes;
-    const images: QQChannelImage[] = [], text: string[] = [];
+    const images: QQChannelImage[] = [], text: (string | VideoNote)[] = [];
     for (const part of parts) {
-      if (typeof part === 'string') { text.push(part); continue; }
+      if (typeof part === 'string' || 'label' in part) { text.push(part); continue; }
       this.signal.throwIfAborted();
-      const source = await this.fetchImage(part.data);
-      // Reserve frames and bytes for every later attachment before sampling this animation.
-      const frames = await imageFrames(source, Math.floor((maxChannelImages - images.length) / remaining),
-        Math.floor(bytesLeft / remaining), this.signal, true);
+      // Reserve frames and bytes for later attachments before sampling an animation or video.
+      const slots = Math.floor((maxChannelImages - images.length) / remaining);
+      const budget = Math.floor(bytesLeft / remaining);
       const start = images.length + 1;
+      remaining--;
+      if ('video' in part) {
+        const result = await this.video(part.data, part.video, slots, budget);
+        images.push(...result.images);
+        for (const frame of result.images) bytesLeft -= frame.data.byteLength;
+        const frames = result.images.length ? '，附图 ' + start + (images.length > start ? '–' + images.length : '') : '';
+        text.push({ label: (part.quote ? '引用视频' : '视频') + frames, text: result.text, mediaRef: result.mediaRef, release: result.release });
+        continue;
+      }
+      const source = await this.fetchImage(part.data);
+      const frames = await imageFrames(source, slots, budget, this.signal, true);
       images.push(...frames);
       for (const frame of frames) bytesLeft -= frame.data.byteLength;
-      remaining--;
       const label = part.quote ? '引用附图' : '附图';
       if (source.pages > 1) text.push(frames.length === 1 ? `[${label} ${start} 为动图首帧]` :
         `[${label} ${start}–${images.length} 为同一动图，按时间先后排列]`);
@@ -245,6 +304,6 @@ export class MediaReader {
         if (reference) text.push(reference);
       }
     }
-    return { text: this.validateText(text.join(''), images.length > 0), images };
+    return { text: this.join(text, images.length > 0), images };
   }
 }

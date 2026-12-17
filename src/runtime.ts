@@ -11,6 +11,7 @@ import { MediaReader, type QQChannelImage } from './media.ts';
 import { privateEvent, digest, splitText, EVENT_LIMIT, MAX_INLINE_EVENT_BYTES, type PrivateEvent } from './messages.ts';
 import { replyPlan } from './segmentation.ts';
 import { InboundMedia } from './inbound-media.ts';
+import type { InboundVideo } from './inbound-video.ts';
 import { GroupSubscription } from './group-subscription.ts';
 import { GroupConnection } from './group-connection.ts';
 import { OutboundMedia, type MediaAction, type MediaKey, type MediaSendOptions } from './outbound-media.ts';
@@ -47,6 +48,7 @@ export class QQRuntime {
   private directSending: Promise<unknown> = Promise.resolve();
   private bindingSync?: Promise<void>;
   private inboundMedia: InboundMedia;
+  private inboundVideo?: InboundVideo;
   private groupSubscription: GroupSubscription;
   readonly groups: GroupConnection;
   private outboundMedia: OutboundMedia;
@@ -74,11 +76,12 @@ export class QQRuntime {
   state: LinkState = { state: 'disconnected' };
   recent: Notice[] = [];
   constructor(ctx: Context, config: Config, inboundMedia = new InboundMedia(), groupSubscription = new GroupSubscription(),
-    showReplyReasoning = () => config.showReplyReasoning) {
+    showReplyReasoning = () => config.showReplyReasoning, inboundVideo?: InboundVideo) {
     this.ctx = ctx; this.config = config;
     this.showReplyReasoning = showReplyReasoning;
     this.groupSubscription = groupSubscription;
     this.inboundMedia = inboundMedia;
+    this.inboundVideo = inboundVideo;
     this.signal = AbortSignal.any([ctx.signal, this.controller.signal]);
     this.continuations = new TextContinuations(ctx, config.accountId, async entry => {
       if (this.signal.aborted || this.stopped) return 'cancelled';
@@ -280,7 +283,7 @@ export class QQRuntime {
     try {
       // The transport filters oversized events by account and friend before this callback.
       if (largeWireBytes && this.queuedInlineWireBytes + largeWireBytes > 4 * MAX_INLINE_EVENT_BYTES)
-        throw new QQError('busy', '待处理的内联图片过多，请稍后重发。');
+        throw new QQError('busy', '待处理的内联媒体过多，请稍后重发。');
       event = privateEvent(raw, this.config, wireBytes);
     } catch (error) {
       let messageId: string | undefined;
@@ -341,9 +344,10 @@ export class QQRuntime {
           offeredReference ||= reference.startsWith('[原图引用 ');
           return reference;
         } : undefined;
+        const video = sessionId ? this.inboundVideo?.forSession(sessionId, () => { offeredReference = true; }) : undefined;
         const prepared = 'supportsImageInput' in this.channel && this.channel.supportsImageInput === true
-          ? await this.media.normalizeNative(event, offer)
-          : { text: await this.media.normalize(event, offer), images: [] };
+          ? await this.media.normalizeNative(event, offer, video)
+          : { text: await this.media.normalize(event, offer, video), images: [] };
         this.signal.throwIfAborted();
         images = prepared.images;
         saved = { ...saved, state: 'ready', text: prepared.text, ...(images.length ? { nativeImages: true as const } : {}) };
@@ -387,8 +391,9 @@ export class QQRuntime {
       await active.result;
       this.signal.throwIfAborted();
     }
-    // Preserve the old selection timing when the optional media receiver is absent.
-    if (saved.state !== 'ready' && !this.inboundMedia.active()) await normalize();
+    // Quoted messages may contain a video. Bind before issuing any session-scoped reference.
+    const mayOfferVideo = this.inboundVideo?.active() && event.segments.some(s => s.type === 'video' || s.type === 'reply');
+    if (saved.state !== 'ready' && !this.inboundMedia.active() && !mayOfferVideo) await normalize();
     // Serialize only route preparation, never the model round: a tool in this round
     // may call sendText and must not wait behind the round that is calling it.
     const prepare = this.directSending.then(async () => {

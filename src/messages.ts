@@ -32,33 +32,34 @@ export function inlineSize(source: string, limit: number) {
   return { bytes: size, characters: body.length };
 }
 
-function inlineImages(parts: Segment[]) {
+function inlineMedia(parts: Segment[]) {
   return parts.flatMap(({ type, data }) => {
-    if (type !== 'image' && type !== 'mface') return [];
+    if (type !== 'image' && type !== 'mface' && type !== 'video') return [];
     const source = imageSource(data);
     if (typeof source !== 'string' || !source.startsWith('base64://')) return [];
-    return [{ source, copies: data.file === source && data.url === source ? 2 : 1 }];
+    return [{ type, source, copies: data.file === source && data.url === source ? 2 : 1 }];
   });
 }
 
-function checkImageEnvelope(parts: Segment[], raw: Record<string, unknown>, config: Config, wireBytes: number) {
-  const images = inlineImages(parts);
-  if (images.length > config.maxMediaItems) throw new QQError('media_count', '媒体数量超过限制。');
+function checkMediaEnvelope(parts: Segment[], raw: Record<string, unknown>, config: Config, wireBytes: number) {
+  const media = inlineMedia(parts);
+  // Video bytes always count here. A disabled video service consumes no processing slots.
+  if (media.filter(item => item.type !== 'video').length > config.maxMediaItems) throw new QQError('media_count', '媒体数量超过限制。');
   let total = 0;
-  const sizes = images.map(image => {
-    const size = inlineSize(image.source, config.maxMediaBytes);
+  const sizes = media.map(item => {
+    const size = inlineSize(item.source, config.maxMediaBytes);
     total += size.bytes;
-    if (total > MAX_INLINE_EVENT_BYTES) throw new QQError('size', '单条消息的内联图片合计超过 25 MiB 大小限制。');
-    wireBytes -= size.characters * image.copies;
+    if (total > MAX_INLINE_EVENT_BYTES) throw new QQError('size', '单条消息的内联媒体合计超过 25 MiB 大小限制。');
+    wireBytes -= size.characters * item.copies;
     return size;
   });
-  // Only discount a raw CQ mirror when its image bytes match the primary segments in order.
-  if (wireBytes > EVENT_LIMIT && images.length && raw.message != null && typeof raw.raw_message === 'string') {
-    const mirror = inlineImages(segments(raw.raw_message));
-    if (mirror.length === images.length && mirror.every((img, i) => img.source === images[i].source))
+  // Only discount a raw CQ mirror when its media match the primary segments in order.
+  if (wireBytes > EVENT_LIMIT && media.length && raw.message != null && typeof raw.raw_message === 'string') {
+    const mirror = inlineMedia(segments(raw.raw_message));
+    if (mirror.length === media.length && mirror.every((item, i) => item.type === media[i].type && item.source === media[i].source))
       for (let i = 0; i < mirror.length; i++) wireBytes -= sizes[i].characters * mirror[i].copies;
   }
-  if (wireBytes > EVENT_LIMIT) throw new QQError('event_size', 'QQ 事件中图片以外的数据超过 256 KiB 大小限制。');
+  if (wireBytes > EVENT_LIMIT) throw new QQError('event_size', 'QQ 事件中内联媒体以外的数据超过 256 KiB 大小限制。');
 }
 
 export function segments(input: unknown): Segment[] {
@@ -98,11 +99,16 @@ export function privateEvent(raw: Record<string, unknown>, config: Config, wireB
   const sender = privateSender(raw, config);
   if (!sender) return null;
   const messageId = id(raw.message_id), parts = segments(raw.message ?? raw.raw_message);
-  if (wireBytes > EVENT_LIMIT) checkImageEnvelope(parts, raw, config, wireBytes);
+  if (wireBytes > EVENT_LIMIT) checkMediaEnvelope(parts, raw, config, wireBytes);
   const stable = parts.map(({ type, data }) => {
     if (type === 'text') return [type, data.text];
     if (type === 'json' || type === 'xml') return [type, digest(data.data ?? null)];
     if (type === 'share') return [type, data.url, data.title, data.content];
+    if (type === 'video') {
+      const source = imageSource(data);
+      if (typeof source === 'string' && source.startsWith('base64://')) return [type, digest(source)];
+      return [type, data.file_id ?? data.file ?? data.url];
+    }
     if (type === 'image' || type === 'mface') {
       const source = imageSource(data);
       if (typeof source === 'string' && source.startsWith('base64://')) return [type, source, data.emoji_id];

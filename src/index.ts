@@ -13,6 +13,7 @@ import { DesktopAttach } from './desktop-attach.ts';
 import { replyPlan } from './segmentation.ts';
 import { registerQQTools } from './tools.ts';
 import { InboundMedia } from './inbound-media.ts';
+import { InboundVideo } from './inbound-video.ts';
 import { GroupSubscription, type GroupReceiver, type GroupSubscriptionOptions } from './group-subscription.ts';
 import type { GroupOptions } from './group-connection.ts';
 import type { GroupMediaInput, GroupTextInput } from './group-outbound.ts';
@@ -30,6 +31,7 @@ export async function apply(ctx: Context) {
   let desktop: DesktopBridge | undefined;
   const attach = new DesktopAttach();
   const inboundMedia = new InboundMedia();
+  const inboundVideo = new InboundVideo(ctx);
   const groupSubscription = new GroupSubscription();
   ctx.effect(() => () => groupSubscription.dispose());
   const builtinGallery = typeof ctx.optional === 'function';
@@ -43,7 +45,7 @@ export async function apply(ctx: Context) {
   // Register cleanup before reading config or constructing any network resource.
   ctx.effect(() => async () => { await stop(); await changes.catch(() => {}); });
   const startRuntime = (effective: Config) => {
-    runtime = new QQRuntime(ctx, effective, inboundMedia, groupSubscription, () => config.showReplyReasoning);
+    runtime = new QQRuntime(ctx, effective, inboundMedia, groupSubscription, () => config.showReplyReasoning, inboundVideo);
     runtime.start();
   };
   const start = async () => {
@@ -67,6 +69,7 @@ export async function apply(ctx: Context) {
     }
   };
   const status = () => ({ ...(runtime?.status() ?? { state: engine?.status.state ?? (config.enabled ? 'unconfigured' : 'disabled'), error: engine?.status.error || error, queued: 0, recent: [] }),
+    videoAvailable: inboundVideo.active(),
     mediaBridge: { active: inboundMedia.active(), mode: builtinGallery ? 'builtin' : 'legacy', enabled: config.galleryEnabled }, ...(engine ? { engine: { ...engine.status } } : {}) });
   try {
     const raw = await ctx.config.read();
@@ -329,7 +332,7 @@ export async function apply(ctx: Context) {
       await stop(); signal.throwIfAborted(); ctx.signal.throwIfAborted();
       const next = { ...config, accountId: effective.accountId };
       await ctx.config.save('config.json', next); config = next; revision = randomUUID(); error = '';
-      runtime = new QQRuntime(ctx, effective, inboundMedia, groupSubscription); runtime.start();
+      startRuntime(effective);
     });
     changes = task.catch(() => {}); await task;
     res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ accountId: config.accountId, status: status() }));
