@@ -257,7 +257,7 @@ export class MediaReader {
       const description = await this.image(data, offer ? (bytes, mime) => offer(bytes, mime, index) : undefined);
       return `[${label}：${description}]`;
     }, video && (async data => {
-      const result = await this.video(data, video, 8, maxChannelBytes);
+      const result = await this.video(data, video, maxChannelImages, maxChannelBytes);
       let description = '';
       if (result.images.length) {
         try { description = '；画面描述：' + await this.describeImages(result.images, this.signal); }

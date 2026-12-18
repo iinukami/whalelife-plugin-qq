@@ -83,6 +83,76 @@ test('real vision decodes a silent MP4 without gallery and can stop and rebind w
     assert.equal(f.modelCalls.length, 0);
   });
 
+test('live vision sampling changes reach one QQ turn, even when all 30 frames share one image slot',
+  { skip, timeout: 180000 }, async t => {
+    const f = await fixture(t, { temporaryDirectory, includeQzone: false,
+      config: { galleryEnabled: false, maxMediaItems: 16, visionModelId: '', requestTimeoutMs: 30000 },
+      prepareHost: root => cp(built, join(root, 'plugins/vision'), {
+        recursive: true, filter: path => path !== join(built, 'data'),
+      }),
+    });
+    await f.online();
+    await until(async () => (await f.status()).videoAvailable);
+    const state = async () => (await f.request('/plugins/vision/state')).json();
+    const initial = await state();
+    if (!initial.videoSamplingDefaults) return t.skip('Installed vision predates video sampling settings');
+    assert.equal(initial.status.videoDecoder, 'bundled');
+    const file = join(f.root, 'minute.mp4');
+    await promisify(execFile)(join(f.root, 'plugins/vision/runtime/ffmpeg/win32-x64/ffmpeg.exe'), [
+      '-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=red:s=160x90:r=2:d=30',
+      '-f', 'lavfi', '-i', 'color=blue:s=160x90:r=2:d=30', '-filter_complex_threads', '1',
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-an', '-c:v', 'libx264',
+      '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', file,
+    ], { windowsHide: true, timeout: 15000 });
+    const bytes = await readFile(file);
+    const png = await sharp({create:{width:10,height:10,channels:3,background:'white'}}).png().toBuffer();
+    const sample = async (id: number, seconds: number, photos: number) => {
+      const {revision, config} = await state();
+      const videoSampling = {mode:'uniform', maxFrames:30, intervalSeconds:2, segmentSeconds:seconds};
+      const saved = await f.request('/plugins/vision/config', {revision, config:{...config,videoSampling}, apply:true});
+      assert.equal(saved.status, 200);
+      const applied = await state();
+      assert.equal(applied.pendingReload, false);
+      f.send({message_id:id, message:[
+        {type:'video',data:{file:'base64://' + bytes.toString('base64')}},
+        ...Array(photos).fill({type:'image',data:{file:'base64://' + png.toString('base64')}}),
+      ]});
+      await until(async () => (await f.status()).recent.some(
+        (row: any) => row.messageId === String(id) && row.status === 'sent'), 45000);
+      const turn = f.generations.at(-1), text = userText(turn);
+      const groups = text.match(/画面采样时间（秒）([0-9.、/]+)/)?.[1].split('、') ?? [];
+      assert.deepEqual(groups.flatMap(g => g.split('/').map(Number)), Array.from({length:seconds/2}, (_,i) => 2*i+1));
+      assert.equal(text.includes('后续未查看'), seconds < 60);
+      assert.doesNotMatch(text, /部分画面未附上/);
+      assert.equal(userImageCount(turn), groups.length + photos);
+      assert.ok(userImageCount(turn) <= 16);
+      assert.equal((await state()).status.items, applied.status.items + 1);
+      // The actual pixels in each image must match its timestamps, including the last half of a sheet.
+      const content = turn.messages.filter((m:any)=>m.role==='user').at(-1).content;
+      const frames = content.filter((p:any)=>p.type==='image_url');
+      for (const [index, group] of groups.entries()) {
+        const jpeg = Buffer.from(frames[index].image_url.url.split(',')[1], 'base64');
+        const rgb = await sharp(jpeg).resize(96,96,{fit:'fill'}).removeAlpha().raw().toBuffer();
+        let red = false, blue = false;
+        for (let k = 0; k < rgb.length; k += 3) {
+          red ||= rgb[k] - rgb[k+2] > 100;
+          blue ||= rgb[k+2] - rgb[k] > 100;
+        }
+        const at = group.split('/').map(Number);
+        assert.equal(red, at.some(t => t < 30));
+        assert.equal(blue, at.some(t => t >= 30));
+      }
+      t.diagnostic(seconds + ' s, ' + groups.length + ' video images plus ' + photos + ' photos');
+      return groups.length;
+    };
+    assert.equal(await sample(501, 30, 0), 15);
+    await sample(502, 60, 0);
+    assert.equal(await sample(503, 60, 15), 1);
+    assert.equal(f.connects(), 1);
+    assert.equal(f.generations.length, 3);
+    assert.equal(f.calls.filter(c => c.action === 'send_private_msg').length, 3);
+  });
+
 test('video audio reaches selected STT as WAV, and stopping vision mid-transcription keeps QQ available',
   { skip, timeout: 120000 }, async t => {
     const f = await fixture(t, { temporaryDirectory, includeQzone: false, config: { galleryEnabled: false },

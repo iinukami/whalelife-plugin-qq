@@ -39,7 +39,7 @@ ${externalOnly ? '' : `<label class="wide">桌面 QQ 程序路径<input id="qqPa
 <section class="card"><label>视频分享方式<select id="videoShareFormat"><option value="card">图文卡（封面＋标题＋链接）</option><option value="miniapp">小程序</option></select><small>小程序分享的部分视频可能无法播放，遇到这种情况可切换为图文卡。</small></label></section>
 <section class="card"><h2>图片、语音与视频理解</h2>
 <p id="videoStatus" role="status"></p>
-<small>好友发来 MP4 或 WebM 时，视听理解会暂存视频，默认分析前 30 秒。画面沿用下方看图设置，视频对白使用视听理解的语音配置。视频不会自动收藏。</small>
+<small>好友发来的 MP4 或 WebM 会临时保存在「视听理解」，不会自动收藏。采样方式、帧数上限、分析时长和对白转写跟随该插件的设置。画面沿用下方看图设置。</small>
 <div class="grid">
 <label class="wide">辅助看图模型<select id="visionModelId"></select><small>支持渠道附图的主干会先让当前对话模型看图，仅在它明确不支持图片时才调用这里选的模型。旧主干直接使用辅助模型。可选择支持视觉的 OpenAI 兼容模型，或留空。辅助描述默认输出上限为 2048 token。</small></label>
 <label>语音识别方式<select id="speechMode"><option value="platform">协议端语音转写</option><option value="model">使用语音识别模型</option></select></label>

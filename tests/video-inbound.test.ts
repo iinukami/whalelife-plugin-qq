@@ -88,9 +88,75 @@ test('one offer per video, same-peer quotes only, no frames offered to gallery, 
   assert.equal(pins.length, 3);
   assert.deepEqual(gallery, [0]);
   assert.equal(result.images.length, 13); // Four samples per video plus the original picture.
+  assert.match(result.text, /部分画面未附上.*画面采样时间（秒）0、2、5、7/);
   assert.ok(result.images.reduce((n, item) => n + item.data.byteLength, 0) <= 16 * 1024 * 1024);
   assert.match(result.text, /后续未查看.*未取得语音转写.*引用视频.*引用消息无法确认/s);
   assert.doesNotMatch(result.text, /base64|file-key/);
+});
+
+test('the visual service selects samples; native and auxiliary input preserve all 15 images in one request', async t => {
+  const reader = new MediaReader({} as Context, config, {} as OneBot, new AbortController().signal);
+  t.after(() => reader.dispose());
+  const jpeg = await sharp({create:{width:16,height:10,channels:3,background:'red'}}).jpeg().toBuffer();
+  const images = Array.from({length:15}, (_,i) => ({mime:'image/jpeg',base64:jpeg.toString('base64'),
+    frames:[{atSeconds:4*i},{atSeconds:4*i+2}]}));
+  const message = event([video({file:inline(mp4)})]);
+  const offerMedia = () => ({mediaRef:ref});
+  let calls = 0;
+  const { read } = bind({offerMedia, supportsMaxImages:true, audiovisualApiVersion:'1.0.0', understand(input: any) {
+    calls++;
+    assert.deepEqual(input, {sessionId:'bound-session',mediaRef:ref,visual:true,audio:['speech'],maxImages:16});
+    return {mediaRef:ref,visual:{images}};
+  }});
+  const result = await reader.normalizeNative(message, undefined, read);
+  assert.equal(calls, 1);
+  assert.equal(result.images.length, 15);
+  assert.ok(result.text.includes(images.map(x => x.frames.map(f => f.atSeconds).join('/')).join('、')));
+  assert.match(result.text, /拼图/);
+  const legacy = bind({offerMedia, prepare: (input: any) => {
+    assert.deepEqual(input, {sessionId:'bound-session',mediaRef:ref});
+    return {images};
+  }});
+  let descriptions = 0;
+  reader.describeImages = async frames => { descriptions++; assert.equal(frames.length, 15); return 'ALL_FRAMES'; };
+  assert.match(await reader.normalize(message, undefined, legacy.read), /ALL_FRAMES/);
+  assert.equal(descriptions, 1);
+});
+
+test('mixed attachments reserve slots, including a single remaining slot for a video sheet', async t => {
+  const reader = new MediaReader({} as Context, {...config, maxMediaItems:16}, {} as OneBot, new AbortController().signal);
+  t.after(() => reader.dispose());
+  const jpeg = await sharp({create:{width:12,height:6,channels:3,background:'red'}}).jpeg().toBuffer();
+  const photo = {type:'image',data:{file:inline(jpeg)}};
+  const slots: number[] = [];
+  const {read} = bind({offerMedia:()=>({mediaRef:ref}), supportsMaxImages:true, prepare: ({maxImages}: any) => {
+    slots.push(maxImages);
+    return {images:[{mime:'image/jpeg',base64:jpeg.toString('base64'),frames:[{atSeconds:0},{atSeconds:29}]}]};
+  }});
+  for (const count of [1,15]) {
+    const result = await reader.normalizeNative(event([video({file:inline(mp4)}),...Array(count).fill(photo)]), undefined, read);
+    assert.equal(result.images.length, count+1);
+    assert.match(result.text, /0\/29/);
+  }
+  assert.deepEqual(slots,[8,1]);
+});
+
+test('a 2–4 MiB JPEG sheet is accepted, stripped and bounded; an oversized sheet cannot displace it', async t => {
+  const reader = new MediaReader({} as Context, config, {} as OneBot, new AbortController().signal);
+  t.after(() => reader.dispose());
+  const jpeg = await sharp({create:{width:18,height:10,channels:3,background:'blue'}}).jpeg().toBuffer();
+  const sheet = (size: number, atSeconds: number) => {
+    const data = Buffer.alloc(size, 0x77);
+    jpeg.copy(data);
+    return {mime:'image/jpeg',base64:data.toString('base64'),frames:[{atSeconds}]};
+  };
+  const limit = 4*1024*1024;
+  const {read} = bind({offerMedia:()=>({mediaRef:ref}),prepare:()=>({images:[sheet(limit+1, 1),sheet(limit, 12)]})});
+  const result = await reader.normalizeNative(event([video({file:inline(mp4)})]), undefined, read);
+  assert.equal(result.images.length, 1);
+  assert.ok(result.images[0].data.byteLength < 4096);
+  assert.match(result.text, /画面采样时间（秒）12/);
+  assert.match(result.text, /部分画面/);
 });
 
 test('invalid media, disallowed hosts and missing services do not expose private sources or trigger local file reads', async t => {

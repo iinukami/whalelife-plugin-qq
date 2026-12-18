@@ -9,7 +9,7 @@ import { QQError } from './config.ts';
 export type QQChannelImage = Extract<ToolContentPart, { type: 'image' }>;
 export const maxChannelImages = 16;
 export const maxChannelBytes = 16 * 1024 * 1024;
-const maxFrameBytes = 4 * 1024 * 1024;
+export const maxFrameBytes = 4 * 1024 * 1024;
 const limitInputPixels = 40000000;
 
 export async function inspectImage(bytes: Buffer) {

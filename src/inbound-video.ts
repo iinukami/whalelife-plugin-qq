@@ -3,13 +3,13 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import type { Context } from 'whalelife';
-import { imageFrames, inspectImage, type QQChannelImage } from './channel-images.ts';
+import { imageFrames, inspectImage, maxFrameBytes, type QQChannelImage } from './channel-images.ts';
 import { QQError } from './config.ts';
 
 // Subset of vision's public service. Never hand a protocol URL, path or credentials to another plugin.
 type Reference = { sessionId: string; mediaRef: string };
 type Options = { signal: AbortSignal };
-const maxJpegChars = 4 * Math.ceil(2 * 1024 * 1024 / 3);
+const maxJpegChars = 4 * Math.ceil(maxFrameBytes / 3);
 type Visual = {
   images: { mime: string; base64: string; frames?: { atSeconds: number | null }[] }[];
   coverage?: { fromSeconds: number; toSeconds: number; nextFromSeconds?: number | null };
@@ -21,8 +21,9 @@ type Analysis = {
 interface Vision {
   offerMedia(input: { sessionId: string; mime: string; base64: string }, options: Options): Promise<{ mediaRef: string }>;
   audiovisualApiVersion?: string;
-  understand?(input: Reference & { visual: true; audio: ['speech'] }, options: Options): Promise<Analysis>;
-  prepare?(input: Reference, options: Options): Promise<Visual>;
+  supportsMaxImages?: boolean;
+  understand?(input: Reference & { maxImages?: number; visual: true; audio: ['speech'] }, options: Options): Promise<Analysis>;
+  prepare?(input: Reference & { maxImages?: number }, options: Options): Promise<Visual>;
   release?(input: Reference, options: Options): Promise<unknown>;
 }
 type Binding = { service: Vision; signal: AbortSignal };
@@ -42,14 +43,17 @@ async function render(result: Analysis, slots: number, budget: number, signal: A
   if (range && Number.isFinite(range.fromSeconds) && Number.isFinite(range.toSeconds))
     notes.push('画面采样范围 ' + range.fromSeconds + '–' + range.toSeconds + ' 秒' + (range.nextFromSeconds != null ? '，后续未查看' : ''));
   const frames = visual?.images ?? [];
-  const count = Math.min(frames.length, slots, 8);
+  // A returned image may be a whole contact sheet. Its samples share one channel slot.
+  const count = Math.min(frames.length, slots);
   for (let i = 0; i < count; i++) {
     signal.throwIfAborted();
     // Preserve both ends of the clip when other attachments need part of the channel budget.
     const frame = frames[count === 1 ? 0 : Math.round(i * (frames.length - 1) / (count - 1))];
     if (frame?.mime !== 'image/jpeg' || typeof frame.base64 !== 'string' || frame.base64.length > maxJpegChars) continue;
     try {
-      const source = await inspectImage(Buffer.from(frame.base64, 'base64'));
+      const bytes = Buffer.from(frame.base64, 'base64');
+      if (bytes.length > maxFrameBytes) continue;
+      const source = await inspectImage(bytes);
       if (source.mime !== 'image/jpeg') continue;
       images.push(...await imageFrames(source, 1, Math.floor(budget / count), signal, true));
       const at = frame.frames?.map(f => f.atSeconds).filter(Number.isFinite);
@@ -57,7 +61,13 @@ async function render(result: Analysis, slots: number, budget: number, signal: A
     } catch { signal.throwIfAborted(); }
   }
   if (!images.length) notes.push('未取得可用画面');
-  else if (times.length === images.length) notes.push('画面采样时间（秒）' + times.join('、'));
+  else {
+    if (images.length < frames.length) notes.push('部分画面未附上');
+    if (times.length === images.length) {
+      notes.push('画面采样时间（秒）' + times.join('、'));
+      if (times.some(t => t.includes('/'))) notes.push('斜线分隔同一张拼图中的时间点');
+    }
+  }
   const audio = result.audio;
   const speech = audio?.tasks?.find(t => t.task === 'speech' && t.status === 'completed')?.evidence?.text;
   if (typeof speech === 'string' && speech.trim() && !/data:[^,\s]*;base64,|base64:\/\//i.test(speech))
@@ -109,9 +119,11 @@ export class InboundVideo {
             void service.release?.({ sessionId, mediaRef }, { signal: cleanup }).catch(() => {});
           } catch { /* Provider already stopped. Its own expiry still applies. */ }
         };
+        // Leave time range and sampling policy to vision. Only negotiate the returned image count.
+        const input = service.supportsMaxImages === true ? { sessionId, mediaRef, maxImages: slots } : { sessionId, mediaRef };
         const result: Analysis = audiovisual
-          ? await Promise.race([service.understand!({ sessionId, mediaRef, visual: true, audio: ['speech'] }, { signal }), cancelled])
-          : { mediaRef, visual: await Promise.race([service.prepare!({ sessionId, mediaRef }, { signal }), cancelled]) };
+          ? await Promise.race([service.understand!({ ...input, visual: true, audio: ['speech'] }, { signal }), cancelled])
+          : { mediaRef, visual: await Promise.race([service.prepare!(input, { signal }), cancelled]) };
         signal.throwIfAborted();
         if (result.mediaRef !== mediaRef) throw Error('Wrong video reference');
         const rendered = await render(result, slots, budget, signal);
