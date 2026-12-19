@@ -7,12 +7,13 @@ import type { Context } from 'whalelife';
 import { account, id, QQError, safeError, type Config } from './config.ts';
 import { digest, type Segment } from './messages.ts';
 import { MAX_MEDIA_ACTION_BYTES, validateWavBytes } from './outbound-media.ts';
+import { FileAttachment } from './outbound-file.ts';
 
 export type GroupSegment = Segment;
 export type GroupTextInput = { groupId: string; text: string; atUserIds?: string[]; replyTo?: string; actionId?: string };
 export type GroupMediaInput = { groupId: string; parts: Array<
   { type: 'text'; text: string } | { type: 'image'; base64: string; mime: string; asMeme?: boolean } |
-  { type: 'voice'; base64: string; mime: string }>; actionId?: string };
+  { type: 'voice'; base64: string; mime: string } | FileAttachment>; actionId?: string };
 type Transport = {
   authorize(groupId: string): void | Promise<void>;
   canQuote(groupId: string, messageId: string): boolean;
@@ -40,6 +41,7 @@ async function mediaSegments(input: GroupMediaInput, maxBytes: number, signal: A
   const parts = input.parts;
   if (!Array.isArray(parts) || !parts.length || parts.length > 16)
     throw new QQError('input', '群媒体需要 1–16 项。', true);
+  if (parts.length === 1 && parts[0] instanceof FileAttachment) return [parts[0].segment()];
   const voiceOnly = parts.length === 1 && parts[0]?.type === 'voice';
   if (!voiceOnly && !parts.some(part => part?.type === 'image')) throw new QQError('input', '群图文需要图片，语音每次单独发送一条。', true);
   const result: GroupSegment[] = [];

@@ -8,15 +8,17 @@ import type { Context } from 'whalelife';
 import { account, id, QQError, type Config } from './config.ts';
 import { digest } from './messages.ts';
 import { replyPlan } from './segmentation.ts';
+import { FileAttachment } from './outbound-file.ts';
 
 type VoicePart = { type: 'voice'; id: string; mime: 'audio/wav'; base64: string };
-export type MediaPart = { type: 'text'; text: string } | { type: 'image'; id: string; mime: string; base64: string; asMeme: boolean } | VoicePart;
+export type MediaPart = { type: 'text'; text: string } | { type: 'image'; id: string; mime: string; base64: string; asMeme: boolean } | VoicePart | FileAttachment;
 export interface MediaAction { userId: string; actionId: string; sessionId: string; personaId?: string; parts: MediaPart[] }
 export interface MediaKey { userId: string; actionId: string; sessionId: string }
 export interface MediaSendOptions { signal?: AbortSignal; retry?: boolean }
 type Part = { type: 'text'; text: string; sourceIndex: number; interval: number }
   | { type: 'image'; id: string; mime: string; asMeme: boolean; sourceIndex: number; interval: number }
-  | { type: 'voice'; id: string; mime: 'audio/wav'; sourceIndex: number; interval: number };
+  | { type: 'voice'; id: string; mime: 'audio/wav'; sourceIndex: number; interval: number }
+  | { type: 'file'; id: string; sourceIndex: number; interval: number };
 type Receipt = { state: 'unattempted' | 'pending' | 'sent' | 'failed'; messageId?: string; historyRecorded?: boolean };
 interface Ledger {
   version: 1; fingerprint: string; deliveryId: string; userId: string; sessionId: string; personaId: string;
@@ -57,6 +59,7 @@ export function validateWavBytes(bytes: Buffer) {
 }
 
 function platformMessage(part: Part, source: MediaPart) {
+  if (part.type === 'file' && source instanceof FileAttachment) return [source.segment()];
   if (part.type === 'text') return [{ type: 'text', data: { text: part.text } }];
   if (part.type === 'voice' && source.type === 'voice')
     return [{ type: 'record', data: { file: 'base64://' + source.base64 } }];
@@ -104,11 +107,11 @@ export class OutboundMedia {
       throw new QQError('state', '图文发送记录无效，已阻止重发并保留原记录。');
     for (const [i, part] of raw.plan.entries()) {
       const receipt = raw.receipts[i];
-      if (!part || !['text', 'image', 'voice'].includes(part.type) || !Number.isInteger(part.sourceIndex) || part.sourceIndex < 0
+      if (!part || !['text', 'image', 'voice', 'file'].includes(part.type) || !Number.isInteger(part.sourceIndex) || part.sourceIndex < 0
         || !Number.isFinite(part.interval) || part.interval < 0 || part.interval > 60000
         || (part.type === 'text' ? typeof part.text !== 'string' || !part.text || Array.from(part.text).length > 1500
-          : !/^[a-f0-9]{64}$/.test(part.id) || (part.type === 'voice'
-            ? part.mime !== 'audio/wav' || raw.plan.length !== 1 || part.sourceIndex !== 0
+          : !/^[a-f0-9]{64}$/.test(part.id) || (part.type === 'voice' || part.type === 'file'
+            ? (part.type === 'voice' && part.mime !== 'audio/wav') || raw.plan.length !== 1 || part.sourceIndex !== 0
             : !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(part.mime) || typeof part.asMeme !== 'boolean'))
         || !receipt || !['unattempted', 'pending', 'sent', 'failed'].includes(receipt.state)
         || (receipt.state === 'sent' && (!receipt.messageId || id(receipt.messageId) === '0')))
@@ -126,9 +129,9 @@ export class OutboundMedia {
     const { file, deliveryId, userId, ledger: previous } = await this.read(input);
     if (!Array.isArray(input.parts) || !input.parts.length || input.parts.length > 16)
       throw new QQError('input', '需要 1–16 个媒体项目。');
-    const voiceOnly = input.parts.length === 1 && input.parts[0]?.type === 'voice';
-    if (!voiceOnly && (input.parts.some(p => p?.type === 'voice') || !input.parts.some(p => p?.type === 'image')))
-      throw new QQError('input', '图文至少需要一张图片，语音条每次单独发送一条。');
+    const standalone = input.parts.length === 1 && (input.parts[0]?.type === 'voice' || input.parts[0] instanceof FileAttachment);
+    if (!standalone && (input.parts.some(p => p?.type === 'voice' || p?.type === 'file') || !input.parts.some(p => p?.type === 'image')))
+      throw new QQError('input', '图文至少需要一张图片，语音条和文件每次单独发送一条。');
     let totalBytes = 0, images = 0, chars = 0;
     const canonical: Array<Record<string, unknown>> = [];
     for (const part of input.parts) {
@@ -151,6 +154,8 @@ export class OutboundMedia {
         const metadata = await sharp(bytes, { limitInputPixels: 40000000 }).metadata();
         if ('image/' + metadata.format !== part.mime) throw new QQError('image', '图片格式不匹配，未发送。');
         canonical.push({ type: 'image', id: part.id, mime: part.mime, asMeme: part.asMeme });
+      } else if (part instanceof FileAttachment) {
+        canonical.push({ type: 'file', id: part.id, name: part.name });
       } else if (part?.type === 'voice') {
         validateVoice(part, Math.min(this.config.maxMediaBytes, MAX_MEDIA_ACTION_BYTES));
         canonical.push({ type: 'voice', id: part.id, mime: part.mime });
@@ -160,12 +165,16 @@ export class OutboundMedia {
     if (previous && previous.fingerprint !== fingerprint) throw new QQError('delivery_conflict', '同一动作 ID 的媒体内容不同，未发送。');
     if (previous && (!retry || previous.receipts.some(p => p.state === 'pending') || previous.status === 'sent')) return result(previous, true);
     const personaId = previous?.personaId ?? input.personaId ?? await this.readSelectedPersona();
+    // context() alone may return a preview for an unknown session ID.
+    if (input.parts[0] instanceof FileAttachment && !(await this.ctx.sessions.list()).some(s => s.id === input.sessionId))
+      throw new QQError('session', '私聊文件需要已存在的会话，未发送。');
     // Validate the trusted session without moving a channel binding or changing Web selection.
     await this.ctx.sessions.context(input.sessionId, personaId);
     signal.throwIfAborted();
     const plan: Part[] = previous?.plan ?? input.parts.flatMap((p, sourceIndex): Part[] => {
       if (p.type === 'image') return [{ type: 'image', id: p.id, mime: p.mime, asMeme: p.asMeme, sourceIndex, interval: 0 }];
       if (p.type === 'voice') return [{ type: 'voice', id: p.id, mime: p.mime, sourceIndex, interval: 0 }];
+      if (p.type === 'file') return [{ type: 'file', id: p.id, sourceIndex, interval: 0 }];
       const split = replyPlan(p.text, this.config.segmentedReply, true);
       return split.texts.map((text, i) => ({ type: 'text', text, sourceIndex, interval: split.intervals[i] }));
     });
@@ -194,16 +203,16 @@ export class OutboundMedia {
           return result(ledger, false, '平台已确认本项发送，但回执保存失败；未继续发送，禁止盲目重试。');
         }
         try {
-          const description = part.type === 'voice' ? '语音条' : part.type === 'image' ? '图库图片 ' + part.id : '文字：' + part.text.slice(0, 300);
+          const description = part.type === 'file' ? '文件' : part.type === 'voice' ? '语音条' : part.type === 'image' ? '图库图片 ' + part.id : '文字：' + part.text.slice(0, 300);
           await this.ctx.memory.recordExperience(input.sessionId, { event_id: `${deliveryId}:${i}`, outcome: 'succeeded',
             text: `向 QQ 好友 ${userId} 发送${description}；平台消息 ID ${messageId}。`,
-            origin: { platform: 'QQ 私聊', action: part.type === 'voice' ? '发送语音' : '发送图文' } });
+            origin: { platform: 'QQ 私聊', action: part.type === 'file' ? '发送文件' : part.type === 'voice' ? '发送语音' : '发送图文' } });
           ledger.receipts[i].historyRecorded = true;
         } catch { ledger.receipts[i].historyRecorded = false; }
       } catch (error) {
         const receipt = ledger.receipts[i];
         if (receipt.state === 'pending' && error instanceof QQError &&
-          (part.type === 'voice' ? error.notSent : error.code === 'platform_failed')) receipt.state = 'failed';
+          (part.type === 'voice' || part.type === 'file' ? error.notSent : error.code === 'platform_failed')) receipt.state = 'failed';
         const partial = ledger.receipts.some(r => r.state === 'sent');
         ledger.status = receipt.state === 'pending' ? 'uncertain' : partial ? 'partial' : signal.aborted ? 'cancelled' : 'failed';
         try { await this.ctx.config.save(file, ledger); } catch { /* Persisted pending remains conservative. */ }

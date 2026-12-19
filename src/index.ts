@@ -18,6 +18,7 @@ import { GroupSubscription, type GroupReceiver, type GroupSubscriptionOptions } 
 import type { GroupOptions } from './group-connection.ts';
 import type { GroupMediaInput, GroupTextInput } from './group-outbound.ts';
 import type { MediaAction, MediaKey, MediaSendOptions } from './outbound-media.ts';
+import { fileService } from './outbound-file.ts';
 import { miniAppFailure, type MiniAppShare, type MiniAppKey, type MiniAppOptions } from './outbound-miniapp.ts';
 import type { PublishPayload, BrowseInput, Interaction, ReferenceInput } from './space/types.ts';
 import { galleryReceiver, apply as legacyGallery, type GalleryService } from './gallery-bridge.ts';
@@ -96,6 +97,7 @@ export async function apply(ctx: Context) {
     return runtime.groups;
   };
   const qqService = {
+    ...fileService(() => ctx.signal.aborted ? undefined : runtime),
     groupApiVersion: '1.0.0',
     groupStatus: () => ({ online: runtime?.state.state === 'online', accountId: groupAccount() || null, scope: groupSubscription.scope(groupAccount()) }),
     registerGroupReceiver: (receive: GroupReceiver, options: GroupSubscriptionOptions) => groupSubscription.register(groupAccount(), receive, options),

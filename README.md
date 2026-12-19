@@ -75,6 +75,10 @@ const unregister = qq.registerGroupReceiver(onGroupEvent, {
 
 确认发送时返回 `status: 'sent'`、`confirmed: true` 和非零 `messageId`。文字未确认会抛错，媒体返回 `not_submitted` 或 `uncertain`。结果不确定时应保留待核对状态，自动补发可能造成重复。
 
+### 私聊和群聊文件
+
+从 0.32.0 起，插件可以调用 `qq.sendFile` 向白名单好友发送文件，调用 `qq.sendGroupFile` 向群聊插件已授权的群发送文件。每次发送一个原始附件，保留文件名，适用于 MP3、文档、压缩包等。传入的是文件内容，QQ 插件不接收本地路径或下载地址。接口约束、调用示例和防重规则见 [文件发送接入指南](FILE-SENDING.md)。
+
 ### 私聊语音条
 
 从 0.23.0 起，语音插件可用现有的 `qq_say` 把合成的 WAV 直接发成私聊语音条。QQ 接入启用、具备完全执行权限且好友在白名单时可发送。语音合成和音色由调用方负责。桌面包使用随包 NapCat 转码，外部 OneBot 服务需要支持 `record` 语音段及 WAV 转码。
