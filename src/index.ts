@@ -255,13 +255,13 @@ export async function apply(ctx: Context) {
     if (req.method !== 'GET') throw new QQError('method', '仅支持 GET。');
     res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(status()));
   }));
-  const configHandler: PluginHandler = wrap(async (req, res, { signal }) => {
+  const configHandler: PluginHandler = wrap(async (req, res) => {
     if (req.method === 'POST') {
       let body = ''; for await (const chunk of req) { body += chunk; if (Buffer.byteLength(body) > 20000) throw new QQError('body', '配置请求过大。'); }
       let input: Record<string, unknown>;
       try { input = object(JSON.parse(body)); } catch { throw new QQError('json', '请求必须为有效 JSON。'); }
       const save = changes.then(async () => {
-        signal.throwIfAborted(); ctx.signal.throwIfAborted();
+        ctx.signal.throwIfAborted();
         if (input.revision !== revision) throw new QQError('conflict', '配置已被其他页面更新，请刷新后重试。');
         const incoming = object(input.config);
         const token = typeof incoming.accessToken === 'string' ? incoming.accessToken : '';
@@ -280,7 +280,7 @@ export async function apply(ctx: Context) {
           JSON.stringify({ ...next, galleryEnabled: config.galleryEnabled, showReplyReasoning: config.showReplyReasoning,
             memeFrequency: config.memeFrequency }) === JSON.stringify(config);
         if (!liveChange) await stop();
-        signal.throwIfAborted(); ctx.signal.throwIfAborted();
+        ctx.signal.throwIfAborted();
         await ctx.config.save('config.json', next);
         config = next; error = ''; revision = randomUUID();
         if (galleryChanged) syncGallery();
@@ -305,24 +305,25 @@ export async function apply(ctx: Context) {
     res.end(JSON.stringify(result));
   }));
   if (externalOnly) return;
-  ctx.web.api('/plugins/qq/desktop/open', wrap(async (req, res, { signal }) => {
+  // 这些操作改变的是插件自己的连接状态，不属于某一次页面请求：页面切换或请求中断只让响应丢失，不能把它取消。
+  ctx.web.api('/plugins/qq/desktop/open', wrap(async (req, res) => {
     if (req.method !== 'POST') throw new QQError('method', '仅支持 POST。');
     const opening = changes.then(async () => {
-      signal.throwIfAborted(); ctx.signal.throwIfAborted();
+      ctx.signal.throwIfAborted();
       if (!desktop) throw new QQError('offline', '请先选择桌面共用登录，开启连接并保存设置。');
       if (runtime?.status().state === 'online') return { opened: false, online: true };
-      return desktop.open(signal);
+      return desktop.open(ctx.signal);
     });
     changes = opening.catch(() => {});
     const result = await opening; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(result));
   }));
-  ctx.web.api('/plugins/qq/desktop/accounts', wrap(async (req, res, { signal }) => {
+  ctx.web.api('/plugins/qq/desktop/accounts', wrap(async (req, res) => {
     if (req.method !== 'POST') throw new QQError('method', '仅支持 POST。');
-    const task = changes.then(() => attach.list(AbortSignal.any([signal, ctx.signal])));
+    const task = changes.then(() => attach.list(ctx.signal));
     changes = task.catch(() => {});
     const accounts = await task; res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify({ accounts }));
   }));
-  ctx.web.api('/plugins/qq/desktop/connect', wrap(async (req, res, { signal }) => {
+  ctx.web.api('/plugins/qq/desktop/connect', wrap(async (req, res) => {
     if (req.method !== 'POST') throw new QQError('method', '仅支持 POST。');
     let body = ''; for await (const chunk of req) { body += chunk; if (Buffer.byteLength(body) > 2048) throw new QQError('body', '请求过大。'); }
     const input = object(JSON.parse(body));
@@ -330,8 +331,8 @@ export async function apply(ctx: Context) {
       if (input.revision !== revision) throw new QQError('conflict', '设置已变化，请刷新后重试。');
       if (!config.enabled || config.connectionMode !== 'attach') throw new QQError('config', '请先选择“连接已登录的 QQ”，开启连接并保存设置。');
       if (typeof input.id !== 'string') throw new QQError('config', '请选择一个在线账号。');
-      const effective = await attach.connect(input.id, config, AbortSignal.any([signal, ctx.signal]));
-      await stop(); signal.throwIfAborted(); ctx.signal.throwIfAborted();
+      const effective = await attach.connect(input.id, config, ctx.signal);
+      await stop(); ctx.signal.throwIfAborted();
       const next = { ...config, accountId: effective.accountId };
       await ctx.config.save('config.json', next); config = next; revision = randomUUID(); error = '';
       startRuntime(effective);
