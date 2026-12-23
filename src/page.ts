@@ -90,7 +90,7 @@ function otherSettings(){
   delete draft.config.enabled;
   return JSON.stringify(draft);
 }
-let busy=false,baseline='',statusVersion=0,conflictMessage,verifyPending=false;
+let busy=false,baseline='',statusVersion=0,conflictMessage,verifyPending=false,pollInFlight=0,pollStartedAt=0,pollRun=0;
 function confirmSave(savedRevision,latest){
   applySettings(latest);
   byId('notice').textContent=latest.revision!==savedRevision
@@ -98,6 +98,12 @@ function confirmSave(savedRevision,latest){
 }
 async function pollStatus(){
   if(busy)return;
+  // 慢网：一次只等一个读取。上一笔还没回来就不再发，免得后一次轮询把前一笔判成过期
+  // （5 秒一轮、读取要 5.6 秒时，自动确认永远落不了地）。超过 30 秒没回来才允许重发。
+  const started=Date.now();
+  if(pollInFlight&&started-pollStartedAt<30000)return;
+  const run=++pollRun;
+  pollInFlight=run;pollStartedAt=started;
   const version=++statusVersion;
   try{
     if(verifyPending&&!dirty()){
@@ -110,6 +116,7 @@ async function pollStatus(){
     status(value);
     if(conflictMessage)byId('notice').textContent=conflictMessage();
   }catch{}
+  finally{if(pollInFlight===run)pollInFlight=0}
 }
 function dirty(){return revision&&(otherSettings()!==baseline||byId('enabled').checked!==current.enabled)}
 function lock(value){

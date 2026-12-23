@@ -177,3 +177,63 @@ test('保存成功但回执迟到：再读一次当前设置，显示实际生�
   assert.equal(byId('allowedUsers').value, '200002\n200004');
   assert.equal(posts, 3, '轮询只核对，不重发保存');
 });
+
+test('慢网下自动确认一次只等一个读取，后一次轮询不会把上一笔的 200 判成过期', async () => {
+  type Control = { value: string; type: string; checked: boolean; onsubmit?: (event: { preventDefault(): void }) => Promise<void>; [key: string]: unknown };
+  const control = (type = ''): Control => ({ value: '', type, checked: false, closest: () => ({ style: {} }),
+    replaceChildren() {}, add() {}, removeAttribute() {} });
+  const controls = new Map(html.filter(n => attr(n, 'id')).map(n => [attr(n, 'id')!, control(attr(n, 'type'))]));
+  const byId = (id: string) => { const node = controls.get(id); assert.ok(node, id); return node; };
+  let revision = 'rev-1';
+  let config = publicConfig(parseConfig({ enabled: true, connectionMode: 'attach', accountId: '100001', allowedUsers: ['200002'] }));
+  let failRead = false, gets = 0, posts = 0;
+  let gate: Promise<void> | null = null, release: (() => void) | null = null;
+  let poll!: () => Promise<void>;
+  runInNewContext(script, {
+    document: { getElementById: byId, createElement: () => control() },
+    Option: function (text: string, value: string) { return { text, value }; },
+    setInterval: (fn: typeof poll) => { poll = fn; return 1; }, clearInterval() {}, window: { addEventListener() {} },
+    fetch: async (url: string, init: { method: string; body?: string }) => {
+      if (url === '/plugins/qq/status') return { ok: true, json: async () => ({ state: 'online' }) };
+      assert.equal(url, '/plugins/qq/config');
+      if (init.method === 'GET') {
+        gets++;
+        if (failRead) throw Error('offline');
+        if (gate) { const waiting = gate; gate = null; await waiting; }
+        return { ok: true, status: 200, json: async () => ({ config, revision, models: [], status: { state: config.enabled ? 'online' : 'disabled' } }) };
+      }
+      posts++;
+      const payload = JSON.parse(init.body!);
+      config = publicConfig(parseConfig(payload.config));
+      revision = 'rev-2';
+      return { ok: true, status: 200, json: async () => ({ config, revision, models: [], status: { state: config.enabled ? 'online' : 'disabled' } }) };
+    },
+  });
+  await setImmediate();
+  assert.equal(gets, 1, '首次读取');
+  // 保存成功、紧跟的读取失败 -> 状态停在「待确认」，等着轮询自动确认。
+  failRead = true;
+  byId('enabled').checked = false;
+  await byId('form').onsubmit!({ preventDefault() {} });
+  assert.equal(posts, 1);
+  assert.equal(gets, 2);
+  assert.match(String(byId('status').textContent), /待确认/);
+  failRead = false;
+  // 慢网：这次读取比 5 秒一次的轮询更久（复现里约 5.6 秒）。
+  gate = new Promise<void>(resolve => { release = resolve; });
+  const first = poll();
+  await setImmediate();
+  assert.equal(gets, 3, '第一笔确认读取已发出');
+  await poll();
+  await poll();
+  assert.equal(gets, 3, '上一笔还没回来，不再发新的读取');
+  release!();
+  await first;
+  assert.equal(byId('notice').textContent, '设置已保存。');
+  assert.equal(byId('status').textContent, '连接已关闭');
+  assert.equal(byId('enabled').checked, false);
+  // 确认落定后，轮询回到普通状态读取。
+  const before = gets;
+  await poll();
+  assert.equal(gets, before, '确认已完成，之后轮询只读状态');
+});
