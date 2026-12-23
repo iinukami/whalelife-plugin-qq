@@ -69,6 +69,7 @@ function applySettings(v){current=v.config;revision=v.revision;options('visionMo
   byId('accessToken').value='';byId('clearToken').checked=false;
   byId('discard').hidden=true;
   baseline=otherSettings();
+  verifyPending=false;
 }
 function readForm(){
   const config={...current,segmentedReply:segmentation()};
@@ -89,11 +90,21 @@ function otherSettings(){
   delete draft.config.enabled;
   return JSON.stringify(draft);
 }
-let busy=false,baseline='',statusVersion=0,conflictMessage;
+let busy=false,baseline='',statusVersion=0,conflictMessage,verifyPending=false;
+function confirmSave(savedRevision,latest){
+  applySettings(latest);
+  byId('notice').textContent=latest.revision!==savedRevision
+    ?'设置已保存；随后其他窗口又更新了设置，已显示当前生效的配置。':'设置已保存。';
+}
 async function pollStatus(){
   if(busy)return;
   const version=++statusVersion;
   try{
+    if(verifyPending&&!dirty()){
+      const latest=await api('config');
+      if(version===statusVersion&&!dirty())confirmSave(revision,latest);
+      return;
+    }
     const value=await api('status');
     if(version!==statusVersion)return;
     status(value);
@@ -124,6 +135,7 @@ async function refresh(discard=false){
   finally{lock(false)}
 }
 async function conflict(error){
+  verifyPending=false;
   const note=byId('notice');
   try{
     const latest=await api('config');
@@ -147,14 +159,16 @@ byId('form').onsubmit=async e=>{
   byId('notice').textContent='正在保存设置…';
   try{
     const saved=await api('config',{revision,...readForm()});
-    applySettings(saved);
-    // 回执可能迟到：再读一次当前设置，让开关、连接状态和名单反映实际生效的最新配置。
-    let latest=saved;
-    try{latest=await api('config')}catch{}
-    if(latest.revision!==saved.revision){
-      applySettings(latest);
-      byId('notice').textContent='设置已保存；随后其他窗口又更新了设置，已显示当前生效的配置。';
-    }else byId('notice').textContent='设置已保存。';
+    // revision 只标识配置，连接状态可能在同一版本内变化。
+    let latest;
+    try{latest=await api('config')}catch(e){
+      applySettings(saved);
+      verifyPending=true;
+      byId('status').textContent='当前连接状态待确认';
+      byId('notice').textContent='设置已保存，读取最新设置失败，表单仅显示保存回执。请刷新确认。'+e.message;
+      return;
+    }
+    confirmSave(saved.revision,latest);
   }catch(error){
     if(error.status===409)await conflict(error);
     else byId('notice').textContent=error.message;

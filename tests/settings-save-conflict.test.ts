@@ -115,18 +115,20 @@ test('保存成功但回执迟到：再读一次当前设置，显示实际生�
   const byId = (id: string) => { const node = controls.get(id); assert.ok(node, id); return node; };
   let revision = 'rev-1';
   let config = publicConfig(parseConfig({ enabled: true, connectionMode: 'attach', accountId: '100001', allowedUsers: ['200002', '200003'] }));
-  let staleOnNextGet = false;
+  let staleOnNextGet = false, failRead = false;
+  let poll!: () => Promise<void>;
   let posts = 0;
   runInNewContext(script, {
     document: { getElementById: byId, createElement: () => control() },
     Option: function (text: string, value: string) { return { text, value }; },
-    setInterval: () => 1,
+    setInterval: (fn: typeof poll) => { poll = fn; return 1; },
     clearInterval() {},
     window: { addEventListener() {} },
     fetch: async (url: string, init: { method: string; body?: string }) => {
       if (url === '/plugins/qq/status') return { ok: true, json: async () => ({ state: 'online' }) };
       assert.equal(url, '/plugins/qq/config');
       if (init.method === 'GET') {
+        if (failRead) throw Error('offline');
         if (staleOnNextGet) {
           // 另一窗口在 A 的保存之后又保存了一次：当前配置已经是启用 + 新名单。
           staleOnNextGet = false;
@@ -140,7 +142,8 @@ test('保存成功但回执迟到：再读一次当前设置，显示实际生�
       // A 的保存写盘成功，回执是这份「关闭」的配置；随后其他窗口又改过。
       config = publicConfig(parseConfig(payload.config));
       revision = 'rev-2';
-      staleOnNextGet = true;
+      if (posts === 2) assert.equal(payload.revision, 'rev-3');
+      staleOnNextGet = posts !== 2;
       return { ok: true, status: 200, json: async () => ({ config, revision, models: [], status: { state: 'disabled' } }) };
     },
   });
@@ -153,4 +156,24 @@ test('保存成功但回执迟到：再读一次当前设置，显示实际生�
   assert.equal(byId('allowedUsers').value, '200002\n200004');
   assert.match(String(byId('notice').textContent), /其他窗口又更新了设置/);
   assert.match(String(byId('notice').textContent), /已显示当前生效的配置/);
+  assert.equal(byId('discard').hidden, true);
+  byId('allowedUsers').value = '200002\n200005';
+  await byId('form').onsubmit!({ preventDefault() {} });
+  assert.equal(byId('allowedUsers').value, '200002\n200005');
+  assert.equal(byId('status').textContent, '已连接', '同版本也要使用重新读取的连接状态');
+  failRead = true;
+  byId('enabled').checked = false;
+  await byId('form').onsubmit!({ preventDefault() {} });
+  assert.equal(byId('form').inert, false);
+  assert.match(String(byId('notice').textContent), /已保存.*读取最新设置失败/);
+  assert.match(String(byId('status').textContent), /待确认/);
+  failRead = false;
+  byId('accessToken').value = 'draft';
+  await poll();
+  assert.equal(byId('accessToken').value, 'draft');
+  byId('accessToken').value = '';
+  await poll();
+  assert.equal(byId('enabled').checked, true);
+  assert.equal(byId('allowedUsers').value, '200002\n200004');
+  assert.equal(posts, 3, '轮询只核对，不重发保存');
 });
