@@ -248,9 +248,10 @@ export async function apply(ctx: Context) {
   ctx.web.page('/plugins/qq/settings', (_req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Cache-Control', 'no-store');
     res.end(page);
   }, { title: 'QQ', settings: true, navigation: true });
-  ctx.web.page('/plugins/qq/settings.js', (_req, res) => { res.setHeader('Content-Type', 'text/javascript; charset=utf-8'); res.end(script); });
+  ctx.web.page('/plugins/qq/settings.js', (_req, res) => { res.setHeader('Content-Type', 'text/javascript; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.end(script); });
   ctx.web.page('/plugins/qq/status', wrap((req, res) => {
     if (req.method !== 'GET') throw new QQError('method', '仅支持 GET。');
     res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(status()));
@@ -332,7 +333,7 @@ export async function apply(ctx: Context) {
       if (!config.enabled || config.connectionMode !== 'attach') throw new QQError('config', '请先选择“连接已登录的 QQ”，开启连接并保存设置。');
       if (typeof input.id !== 'string') throw new QQError('config', '请选择一个在线账号。');
       if (typeof input.accountId !== 'string' || !/^[1-9]\d{4,19}$/.test(input.accountId))
-        throw new QQError('attach_stale', '账号列表已过期，请刷新账号列表后重新选择。');
+        throw new QQError('attach_stale', '缺少有效的账号，请重新打开设置页，再刷新账号列表并重新选择。');
       const effective = await attach.connect(input.id, config, ctx.signal, input.accountId);
       await stop(); ctx.signal.throwIfAborted();
       const next = { ...config, accountId: effective.accountId };

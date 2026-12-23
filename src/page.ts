@@ -5,7 +5,7 @@
 import { externalOnly } from './config.ts';
 
 export const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QQ</title>
-<style>:root{color-scheme:light dark;font:15px/1.65 system-ui,sans-serif}body{margin:0;padding:28px;background:#f4f7fb;color:#17314a}main{max-width:880px;margin:auto}h1{font-size:26px;margin:0}header p{color:#526c80;margin-top:6px}.card{background:white;border:1px solid #dce5ed;border-radius:14px;padding:22px;margin:20px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}label{display:grid;gap:6px}input,select,textarea,button{font:inherit;padding:9px 12px;border:1px solid #c5d4df;border-radius:7px;box-sizing:border-box;width:100%;background:white;color:#17314a}textarea{min-height:90px}small{color:#526c80}.wide{grid-column:1/-1}.check{display:flex;align-items:center;gap:9px}.check input{width:auto}button{cursor:pointer;width:auto;background:#176d88;color:white;border:0}button:disabled{opacity:.5}.actions{display:flex;gap:12px;align-items:center}.secondary{background:#e8eff5;color:#17314a}#notice{white-space:pre-wrap}#status{font-weight:600}#recent{padding:0;list-style:none;font-size:13px}#recent li{padding:9px 0;border-bottom:1px solid #edf1f5}details summary{cursor:pointer}code{font-size:13px} @media(max-width:600px){body{padding:14px}.grid{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){body{background:#101923;color:#deebf6}.card{background:#172532;border-color:#304555}input,select,textarea{background:#101e2a;color:#deebf6;border-color:#415869}small,header p{color:#9fb5c7}.secondary{background:#304555;color:#deebf6}}</style></head><body><main>
+<style>:root{color-scheme:light dark;font:15px/1.65 system-ui,sans-serif}body{margin:0;padding:28px;background:#f4f7fb;color:#17314a}main{max-width:880px;margin:auto}h1{font-size:26px;margin:0}header p{color:#526c80;margin-top:6px}.card{background:white;border:1px solid #dce5ed;border-radius:14px;padding:22px;margin:20px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}label{display:grid;gap:6px}input,select,textarea,button{font:inherit;padding:9px 12px;border:1px solid #c5d4df;border-radius:7px;box-sizing:border-box;width:100%;background:white;color:#17314a}textarea{min-height:90px}small{color:#526c80}.wide{grid-column:1/-1}.check{display:flex;align-items:center;gap:9px}.check input{width:auto}button{cursor:pointer;width:auto;background:#176d88;color:white;border:0}button:disabled{opacity:.5}.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.secondary{background:#e8eff5;color:#17314a}#notice{white-space:pre-wrap}#status{font-weight:600}#recent{padding:0;list-style:none;font-size:13px}#recent li{padding:9px 0;border-bottom:1px solid #edf1f5}details summary{cursor:pointer}code{font-size:13px} @media(max-width:600px){body{padding:14px}.grid{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){body{background:#101923;color:#deebf6}.card{background:#172532;border-color:#304555}input,select,textarea{background:#101e2a;color:#deebf6;border-color:#415869}small,header p{color:#9fb5c7}.secondary{background:#304555;color:#deebf6}}</style></head><body><main>
 <style>[hidden]{display:none!important}</style><header><h1>QQ</h1><p>QQ 私聊使用主干「使用配置」当前选中的人格。切换人格后，下一轮私聊沿用原会话。首次配置完成后再开启连接。</p></header>
 <section class="card"><div id="status" role="status">正在读取状态…</div><small>只接收白名单好友私聊。${externalOnly ? 'Linux 需要已登录的 OneBot v11 服务，可运行在本机或其他设备上。</small>' : `桌面模式与 QQ 窗口共用登录，关闭插件后桌面 QQ 仍可正常使用。</small><div id="attachPanel" hidden><p>读取当前已登录的桌面 QQ，选择账号后连接。首次读取可能需要几十秒。</p><button class="secondary" id="scanDesktop" type="button">刷新账号列表</button><label>当前在线的 QQ<select id="desktopAccounts"><option value="">请先刷新账号列表</option></select></label><button id="connectDesktop" type="button">连接所选 QQ</button><p id="attachNotice" role="status"></p></div><div id="desktopPanel" hidden><p>首次接入：正常退出桌面 QQ，再点下方按钮重新打开；在 QQ 窗口选择机器人账号登录。之后插件连接同一个 QQ，无需另扫一份二维码。</p><button class="secondary" id="openDesktop" type="button">打开桌面 QQ</button><p id="desktopNotice" role="status"></p></div><div id="loginPanel" hidden><h2>独立后台 QQ 扫码登录</h2><p id="loginHint" role="status"></p><img id="loginQR" width="240" height="240" alt="QQ 登录二维码" hidden><p><button class="secondary" id="refreshQR" type="button">刷新登录二维码</button></p></div>`}<ul id="recent"></ul></section>
 <form id="form"><section class="card"><h2>连接与会话</h2><div class="grid">
@@ -53,7 +53,7 @@ ${externalOnly ? '' : `<label class="wide">桌面 QQ 程序路径<input id="qqPa
 <label>媒体大小上限（字节）<input id="maxMediaBytes" type="number" min="1024" max="26214400"></label>
 <label>单条消息媒体数量<input id="maxMediaItems" type="number" min="1" max="16"></label>
 <label class="wide">允许的媒体域名<textarea id="mediaHosts"></textarea><small>每行一个域名，允许其子域名。媒体地址不接受本地文件路径和重定向。</small></label></div></details></section>
-<section class="card"><label class="check"><input id="enabled" type="checkbox">启用 QQ 私聊</label><p><small>关闭开关并保存或停用插件，会停止机器人回复，${externalOnly ? '外部 OneBot 服务会继续运行。' : '保留桌面 QQ 登录。只有独立后台模式会同时关闭其专用进程。'}只调整公开思考、图库开关或表情包使用频率时，QQ 会保持连接。保存其他设置会取消正在处理的任务。</small></p><div class="actions"><button id="save" type="submit">保存设置</button><button class="secondary" id="refresh" type="button">刷新状态与设置</button></div><p id="notice" role="status"></p></section></form>
+<section class="card"><label class="check"><input id="enabled" type="checkbox">启用 QQ 私聊</label><p><small>关闭开关并保存或停用插件，会停止机器人回复，${externalOnly ? '外部 OneBot 服务会继续运行。' : '保留桌面 QQ 登录。只有独立后台模式会同时关闭其专用进程。'}只调整公开思考、图库开关或表情包使用频率时，QQ 会保持连接。保存其他设置会取消正在处理的任务。</small></p><div class="actions"><button id="save" type="submit">保存设置</button><button class="secondary" id="refresh" type="button">刷新状态与设置</button><button type="button" class="secondary" id="discard" hidden>放弃未保存的修改并重新读取</button></div><p id="notice" role="status"></p></section></form>
 </main><script src="/plugins/qq/settings.js"></script></body></html>`;
 
 export const script = `const byId=id=>document.getElementById(id);let revision='',current={};
@@ -65,13 +65,119 @@ function loadSegmentation(v){byId('segEnabled').checked=v.enabled;byId('segOnlyL
 ${externalOnly ? `function mode(){byId('modeHint').textContent='本机回环地址可用 ws://，局域网和远程地址请用 wss://。令牌请填在下方，不要写进地址。';byId('accountHint').textContent='填写 OneBot 服务已登录的机器人 QQ 号。'}` : `function mode(){const m=byId('connectionMode').value;for(const id of ['wsUrl','accessToken','clearToken'])byId(id).closest('label').style.display=m==='external'?'':'none';byId('qqPath').closest('label').style.display=m==='desktop'?'':'none';byId('desktopPanel').hidden=m!=='desktop';byId('attachPanel').hidden=m!=='attach';byId('accountId').readOnly=m==='attach';byId('modeHint').textContent=m==='attach'?'选择已经登录的桌面账号，共用现有登录；关闭连接不会退出桌面 QQ。':m==='desktop'?'与桌面 QQ 共用同一个账号和登录，插件启停不退出桌面 QQ。':m==='managed'?'另开一个后台 QQ，使用独立登录资料；同账号可能与桌面登录冲突。':'连接已经运行的协议端；插件不管理外部程序的启停。';byId('accountHint').textContent=m==='attach'?'连接时自动填入所选账号。':m==='managed'?'可留空，扫码后识别；填写后只允许该账号登录。':'填写桌面或已有协议端实际登录的机器人 QQ 号。';}`}
 function options(id,items){const s=byId(id);s.replaceChildren(new Option(id==='visionModelId'?'未配置辅助模型':'请选择',''));for(const x of items)s.add(new Option(x.name,x.id));}
 function status(v){byId('videoStatus').textContent=v.videoAvailable?'已连接视听理解，可接收视频。':'视频识别暂不可用，请安装并启用视听理解。文字、图片和语音条仍可使用。';byId('mergeStatus').textContent=v.incomingMerge?.supported===false?'当前宿主不支持处理中追加，仍按原方式逐条回复。':v.incomingMerge?.enabled===false?'已关闭合并，按原方式逐条回复。':v.incomingMerge?.supported?'已启用处理中追加。':'连接后检查可用性。';byId("galleryOptions").hidden=v.mediaBridge?.mode!=="builtin";byId("galleryStatus").textContent=v.mediaBridge?.active?"图库可用：她可以收藏和发送图片，动图保留原图。":v.mediaBridge?.mode==="legacy"?"旧宿主通过插件管理启停图库接入。":v.mediaBridge?.enabled===false?"已关闭 QQ 的图库使用，识图和聊天仍可使用。":"图库暂不可用，启用或恢复图库后会自动接入；识图和聊天仍可使用。";const names={online:'已连接',connecting:'连接中',disconnected:'等待连接',stopped:'已停止',unconfigured:'等待配置',disabled:'连接已关闭',preparing:'正在校验托管组件',starting:'正在启动托管组件',waiting_login:'等待 QQ 扫码登录',failed:'托管组件已停止'};byId('status').textContent=(names[v.state]||v.state)+(v.engine?.accountId?' · QQ '+v.engine.accountId:'')+(v.error?' · '+v.error:'');${externalOnly ? '' : `const waiting=v.engine?.state==='waiting_login',qr=waiting?v.engine.qrCode:'';byId('loginPanel').hidden=!['preparing','starting','waiting_login'].includes(v.engine?.state);byId('refreshQR').disabled=!waiting;byId('loginQR').hidden=!qr;byId('loginHint').textContent=[v.engine?.loginNotice,qr?'请用机器人账号的手机 QQ 扫码，并在手机上确认登录。':(v.engine?.error||(waiting?'二维码尚未生成，可点击下方按钮重新获取。':'正在准备扫码登录，请稍候…'))].filter(Boolean).join(' ');if(qr)byId('loginQR').src=qr;else byId('loginQR').removeAttribute('src');`}byId('recent').replaceChildren(...(v.recent||[]).slice(0,6).map(n=>{const li=document.createElement('li');li.textContent=new Date(n.at).toLocaleTimeString()+' · '+n.status+(n.messageId?' · 消息 '+n.messageId:'')+(n.detail?' · '+n.detail:'');return li}));}
-async function load(){const v=await api('config');current=v.config;revision=v.revision;options('visionModelId',v.models.filter(m=>['chat','custom'].includes(m.type)));options('sttModelId',v.models.filter(m=>m.type==='stt'));for(const key of fields)byId(key).value=current[key];byId('allowedUsers').value=current.allowedUsers.join('\\n');byId('mediaHosts').value=current.mediaHosts.join('\\n');byId('enabled').checked=current.enabled;byId('galleryEnabled').checked=current.galleryEnabled!==false;byId('mergeIncoming').checked=current.mergeIncoming!==false;byId('showReplyReasoning').checked=current.showReplyReasoning!==false;byId('tokenState').textContent=current.hasAccessToken?'已保存令牌，留空可保留':'尚未保存令牌';loadSegmentation(current.segmentedReply);mode();status(v.status);}
-byId('form').onsubmit=async e=>{e.preventDefault();byId('save').disabled=true;byId('notice').textContent='正在保存设置…';try{const config={...current,segmentedReply:segmentation()};delete config.hasAccessToken;for(const key of fields)config[key]=byId(key).type==='number'?Number(byId(key).value):byId(key).value;config.enabled=byId('enabled').checked;config.galleryEnabled=byId('galleryEnabled').checked;config.mergeIncoming=byId('mergeIncoming').checked;config.showReplyReasoning=byId('showReplyReasoning').checked;config.allowedUsers=byId('allowedUsers').value.split(/[\\s,，]+/).filter(Boolean);config.mediaHosts=byId('mediaHosts').value.split(/[\\s,，]+/).filter(Boolean);config.accessToken=byId('accessToken').value;await api('config',{revision,config,clearToken:byId('clearToken').checked});byId('accessToken').value='';byId('clearToken').checked=false;await load();byId('notice').textContent='设置已保存。';}catch(error){if(error.status===409){try{await load();byId('notice').textContent=error.message+' 已重新读取最新设置（'+byId('status').textContent+'）；刚才的修改没有保存，请确认后再保存。'}catch(reloadError){byId('notice').textContent=error.message+' '+reloadError.message}}else byId('notice').textContent=error.message}finally{byId('save').disabled=false}};
-byId('refresh').onclick=async()=>{try{await load();byId('notice').textContent='已重新读取最新设置与状态。'}catch(e){byId('notice').textContent=e.message}};load().catch(e=>byId('notice').textContent=e.message);
+function applySettings(v){current=v.config;revision=v.revision;options('visionModelId',v.models.filter(m=>['chat','custom'].includes(m.type)));options('sttModelId',v.models.filter(m=>m.type==='stt'));for(const key of fields)byId(key).value=current[key];byId('allowedUsers').value=current.allowedUsers.join('\\n');byId('mediaHosts').value=current.mediaHosts.join('\\n');byId('enabled').checked=current.enabled;byId('galleryEnabled').checked=current.galleryEnabled!==false;byId('mergeIncoming').checked=current.mergeIncoming!==false;byId('showReplyReasoning').checked=current.showReplyReasoning!==false;byId('tokenState').textContent=current.hasAccessToken?'已保存令牌，留空可保留':'尚未保存令牌';loadSegmentation(current.segmentedReply);mode();status(v.status);
+  byId('accessToken').value='';byId('clearToken').checked=false;
+  byId('discard').hidden=true;
+  baseline=otherSettings();
+}
+function readForm(){
+  const config={...current,segmentedReply:segmentation()};
+  delete config.hasAccessToken;
+  for(const key of fields)config[key]=byId(key).type==='number'?Number(byId(key).value):byId(key).value;
+  config.enabled=byId('enabled').checked;
+  config.galleryEnabled=byId('galleryEnabled').checked;
+  config.mergeIncoming=byId('mergeIncoming').checked;
+  config.showReplyReasoning=byId('showReplyReasoning').checked;
+  config.allowedUsers=byId('allowedUsers').value.split(/[\\s,，]+/).filter(Boolean);
+  config.mediaHosts=byId('mediaHosts').value.split(/[\\s,，]+/).filter(Boolean);
+  config.accessToken=byId('accessToken').value;
+  return {config,clearToken:byId('clearToken').checked};
+}
+// 开关冲突时可以直接显示服务端的真实开关。其它修改必须由用户决定是否放弃。
+function otherSettings(){
+  const draft=readForm();
+  delete draft.config.enabled;
+  return JSON.stringify(draft);
+}
+let busy=false,baseline='',statusVersion=0,conflictMessage;
+async function pollStatus(){
+  if(busy)return;
+  const version=++statusVersion;
+  try{
+    const value=await api('status');
+    if(version!==statusVersion)return;
+    status(value);
+    if(conflictMessage)byId('notice').textContent=conflictMessage();
+  }catch{}
+}
+function dirty(){return revision&&(otherSettings()!==baseline||byId('enabled').checked!==current.enabled)}
+function lock(value){
+  busy=value;
+  if(value){statusVersion++;conflictMessage=undefined}
+  byId('form').inert=value;
+  byId('save').disabled=value||!revision;
+  ${externalOnly ? '' : `byId('attachPanel').inert=value;`}
+}
+async function refresh(discard=false){
+  if(busy)return;
+  if(!discard&&dirty()){
+    byId('notice').textContent='还有未保存的修改。请先保存，或确认放弃后重新读取。';
+    byId('discard').hidden=false;
+    return;
+  }
+  lock(true);
+  try{
+    const initial=!revision;
+    applySettings(await api('config'));
+    byId('notice').textContent=initial?'':'已重新读取最新设置与状态。';
+  }catch(e){byId('notice').textContent=e.message}
+  finally{lock(false)}
+}
+async function conflict(error){
+  const note=byId('notice');
+  try{
+    const latest=await api('config');
+    if(otherSettings()!==baseline){
+      status(latest.status);
+      byId('discard').hidden=false;
+      conflictMessage=()=>error.message+' 当前状态：'+byId('status').textContent+'。修改未保存，已保留原表单，请先复制要保留的内容，再放弃修改并重新读取。';
+    }else{
+      applySettings(latest);
+      conflictMessage=()=>error.message+' 已重新读取最新设置（'+byId('status').textContent+'）；刚才的修改没有保存。'+
+        (latest.config.enabled?'QQ 私聊仍启用，如需关闭请取消勾选并再次保存。':'请确认后再保存。');
+    }
+    note.textContent=conflictMessage();
+    if(latest.status.state==='connecting')setTimeout(pollStatus,150);
+  }catch(e){note.textContent=error.message+' 修改未保存，读取最新设置失败：'+e.message}
+}
+byId('form').onsubmit=async e=>{
+  e.preventDefault();
+  if(busy||!revision)return;
+  lock(true);
+  byId('notice').textContent='正在保存设置…';
+  try{
+    applySettings(await api('config',{revision,...readForm()}));
+    byId('notice').textContent='设置已保存。';
+  }catch(error){
+    if(error.status===409)await conflict(error);
+    else byId('notice').textContent=error.message;
+  }finally{lock(false)}
+};
+byId('refresh').onclick=()=>refresh();
+byId('discard').onclick=()=>refresh(true);
+byId('form').oninput=()=>{conflictMessage=undefined;byId('discard').hidden=true;byId('notice').textContent='修改尚未保存。'};
+refresh();
 ${externalOnly ? '' : `byId('connectionMode').onchange=mode;byId('refreshQR').onclick=async()=>{byId('refreshQR').disabled=true;try{await api('refresh-qr',{});status(await api('status'));}catch(e){byId('loginHint').textContent=e.message}finally{byId('refreshQR').disabled=false}};
 byId('openDesktop').onclick=async()=>{byId('openDesktop').disabled=true;try{const v=await api('desktop/open',{});byId('desktopNotice').textContent=v.online?'已连接到桌面 QQ。':'已请求打开桌面 QQ，请在 QQ 窗口登录机器人账号。';}catch(e){byId('desktopNotice').textContent=e.message}finally{byId('openDesktop').disabled=false}};
 byId('scanDesktop').onclick=async()=>{byId('scanDesktop').disabled=true;byId('connectDesktop').disabled=true;byId('attachNotice').textContent='正在读取桌面 QQ…';byId('desktopAccounts').replaceChildren(new Option('请选择账号',''));try{const v=await api('desktop/accounts',{});for(const a of v.accounts){if(a.available){const option=new Option((a.nickname||'QQ')+' · '+a.accountId+' · 进程 '+a.pid,a.id);option.dataset.accountId=a.accountId;byId('desktopAccounts').add(option);}}const failed=v.accounts.filter(a=>!a.available);byId('attachNotice').textContent=v.accounts.length?(failed.length?failed.map(a=>'进程 '+a.pid+'：'+a.error).join('；'):'请选择要连接的账号。'):'没有发现正在运行的桌面 QQ，请先正常打开 QQ 并登录。';}catch(e){byId('attachNotice').textContent=e.message}finally{byId('scanDesktop').disabled=false;byId('connectDesktop').disabled=false}};
-byId('connectDesktop').onclick=async()=>{const select=byId('desktopAccounts');const id=select.value;if(!id){byId('attachNotice').textContent='请先选择账号。';return;}const accountId=select.selectedOptions[0]?.dataset.accountId||'';byId('connectDesktop').disabled=true;byId('attachNotice').textContent='正在核对账号并连接…';try{const v=await api('desktop/connect',{id,accountId,revision});await load();byId('attachNotice').textContent='已选择 QQ '+v.accountId+'。连接状态见上方。';}catch(e){byId('attachNotice').textContent=e.message;if(e.code==='attach_stale'||e.code==='attach_changed'){select.value='';}}finally{byId('connectDesktop').disabled=false}};`}
+byId('connectDesktop').onclick=async()=>{
+  if(busy||!revision||byId('scanDesktop').disabled)return;
+  const select=byId('desktopAccounts'),id=select.value,notice=byId('attachNotice');
+  if(!id){notice.textContent='请先选择账号。';return}
+  if(dirty()){notice.textContent='请先保存修改或刷新设置，再连接所选账号。';return}
+  const accountId=select.selectedOptions[0]?.dataset.accountId||'';
+  lock(true);
+  notice.textContent='正在核对账号并连接…';
+  try{
+    const v=await api('desktop/connect',{id,accountId,revision});
+    notice.textContent='已选择 QQ '+v.accountId+'。连接状态见上方。';
+    try{applySettings(await api('config'))}catch(e){notice.textContent+=' 请刷新设置：'+e.message}
+  }catch(e){
+    notice.textContent=e.message;
+    if(e.code==='attach_stale'||e.code==='attach_changed')select.value='';
+    if(e.status===409)await conflict(e);
+  }finally{lock(false)}
+};`}
 byId('segEnabled').onchange=segmentationMode;byId('segIntervalMethod').onchange=segmentationMode;
 byId('segPreview').onclick=async()=>{byId('segPreview').disabled=true;byId('segPreviewResult').replaceChildren();try{const v=await api('segmentation/preview',{text:byId('segPreviewText').value,config:segmentation()});byId('segPreviewResult').replaceChildren(...v.texts.map((text,i)=>{const li=document.createElement('li');li.textContent=text;return li}));byId('segPreviewNotice').textContent='共 '+v.texts.length+' 段，仅预览，未发送。';}catch(e){byId('segPreviewNotice').textContent=e.message}finally{byId('segPreview').disabled=false}};
-const timer=setInterval(()=>api('status').then(status).catch(()=>{}),5000);window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});`;
+const timer=setInterval(pollStatus,5000);window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});`;

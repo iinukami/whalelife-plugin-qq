@@ -23,20 +23,29 @@ test('保存遇到配置冲突时重新读取最新设置并说明当前状态�
   const byId = (id: string) => { const node = controls.get(id); assert.ok(node, id); return node; };
   let revision = 'rev-1';
   let config = publicConfig(parseConfig({ enabled: true, connectionMode: 'attach', accountId: '', allowedUsers: ['200002'] }));
-  let gets = 0;
+  let gets = 0, failRead = false;
+  let poll!: () => Promise<void>;
   const posted: Record<string, unknown>[] = [];
+  const refresh = () => (byId('refresh').onclick as () => Promise<void>)();
+  const submit = () => byId('form').onsubmit!({ preventDefault() {} });
   let posts = 0;
   runInNewContext(script, {
     document: { getElementById: byId, createElement: () => control() },
     Option: function (text: string, value: string) { return { text, value }; },
-    setInterval: () => 1, clearInterval() {}, window: { addEventListener() {} },
+    setInterval: (fn: typeof poll) => { poll = fn; return 1; }, clearInterval() {}, window: { addEventListener() {} },
     fetch: async (url: string, init: { method: string; body?: string }) => {
+      if (url === '/plugins/qq/status') return { ok: true, json: async () => ({ state: 'online' }) };
       assert.equal(url, '/plugins/qq/config');
       if (init.method === 'GET') {
         gets++;
+        if (failRead) throw Error('读取失败');
         return { ok: true, status: 200, json: async () => ({ config, revision, models: [], status: { state: config.enabled ? 'online' : 'disabled' } }) };
       }
       posts++;
+      if (posts === 3) {
+        revision = 'rev-4';
+        return { ok: false, status: 409, json: async () => ({ error: '最新设置已变更', code: 'conflict' }) };
+      }
       if (posts === 1) {
         // 另一页，或还在进行中的那笔连接，先保存了一次：版本号已经变了。
         revision = 'rev-2';
@@ -54,7 +63,8 @@ test('保存遇到配置冲突时重新读取最新设置并说明当前状态�
   assert.equal(byId('enabled').checked, true);
   assert.equal(byId('accountId').value, '');
   byId('enabled').checked = false;
-  await byId('form').onsubmit!({ preventDefault() {} });
+  await Promise.all([submit(), submit(), refresh()]);
+  assert.equal(posts, 1);
   assert.equal(gets, 2);
   assert.equal(posted.length, 0, '不会拿新版本号偷偷重发旧表单');
   assert.equal(byId('enabled').checked, true, '冲突后表单回到服务器上的真实设置');
@@ -67,4 +77,32 @@ test('保存遇到配置冲突时重新读取最新设置并说明当前状态�
   assert.equal(posted.length, 1);
   assert.equal((posted[0].config as { enabled?: boolean }).enabled, false);
   assert.equal(byId('notice').textContent, '设置已保存。');
+  byId('allowedUsers').value = '200003';
+  byId('accessToken').value = 'test-only';
+  byId('clearToken').checked = true;
+  await refresh();
+  assert.equal(gets, 2);
+  assert.equal(byId('discard').hidden, false);
+  assert.equal(byId('allowedUsers').value, '200003');
+  await submit();
+  assert.equal(gets, 3);
+  assert.equal(posts, 3);
+  assert.match(String(byId('notice').textContent), /连接已关闭.*修改未保存.*保留原表单/);
+  assert.equal(byId('allowedUsers').value, '200003');
+  assert.equal(byId('accessToken').value, 'test-only');
+  await poll();
+  assert.match(String(byId('notice').textContent), /已连接.*保留原表单/);
+  failRead = true;
+  await (byId('discard').onclick as () => Promise<void>)();
+  assert.equal(gets, 4);
+  assert.equal(byId('allowedUsers').value, '200003');
+  assert.equal(byId('accessToken').value, 'test-only');
+  assert.equal(byId('form').inert, false);
+  failRead = false;
+  await (byId('discard').onclick as () => Promise<void>)();
+  assert.equal(gets, 5);
+  assert.equal(byId('allowedUsers').value, '200002');
+  assert.equal(byId('accessToken').value, '');
+  assert.equal(byId('clearToken').checked, false);
+  assert.equal(byId('discard').hidden, true);
 });
