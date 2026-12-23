@@ -114,9 +114,12 @@ export class DesktopAttach {
     }
     return entries;
   }
-  async connect(id: string, config: Config, signal: AbortSignal): Promise<Config> {
+  async connect(id: string, config: Config, signal: AbortSignal, expectedAccountId?: string): Promise<Config> {
     const candidate = this.candidates.get(id);
     if (!candidate) throw new QQError('attach_stale', '账号列表已过期，请刷新后重新选择。');
+    // 列表 id 只标识进程：同一进程换了登录账号，id 不变。页面提交时带上它显示的那个账号，对不上就不写。
+    if (expectedAccountId !== undefined && candidate.accountId !== expectedAccountId)
+      throw new QQError('attach_changed', '所选账号已变化，请刷新账号列表后重新选择。');
     const live = await this.processes(signal);
     const current = live.find(p => processKey(p) === id);
     if (!current) throw new QQError('attach_stale', '所选 QQ 已退出或重新启动，请刷新账号列表。');

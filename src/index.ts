@@ -242,7 +242,7 @@ export async function apply(ctx: Context) {
       if (res.destroyed || res.writableEnded || options.signal.aborted) return;
       res.statusCode = e instanceof QQError && e.code === 'conflict' ? 409 : 400;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ error: safeError(e) }));
+      res.end(JSON.stringify({ error: safeError(e), code: e instanceof QQError ? e.code : undefined }));
     }
   };
   ctx.web.page('/plugins/qq/settings', (_req, res) => {
@@ -331,7 +331,9 @@ export async function apply(ctx: Context) {
       if (input.revision !== revision) throw new QQError('conflict', '设置已变化，请刷新后重试。');
       if (!config.enabled || config.connectionMode !== 'attach') throw new QQError('config', '请先选择“连接已登录的 QQ”，开启连接并保存设置。');
       if (typeof input.id !== 'string') throw new QQError('config', '请选择一个在线账号。');
-      const effective = await attach.connect(input.id, config, ctx.signal);
+      if (typeof input.accountId !== 'string' || !/^[1-9]\d{4,19}$/.test(input.accountId))
+        throw new QQError('attach_stale', '账号列表已过期，请刷新账号列表后重新选择。');
+      const effective = await attach.connect(input.id, config, ctx.signal, input.accountId);
       await stop(); ctx.signal.throwIfAborted();
       const next = { ...config, accountId: effective.accountId };
       await ctx.config.save('config.json', next); config = next; revision = randomUUID(); error = '';
