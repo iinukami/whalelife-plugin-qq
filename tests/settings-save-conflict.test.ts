@@ -81,11 +81,11 @@ test('保存遇到配置冲突时重新读取最新设置并说明当前状态�
   byId('accessToken').value = 'test-only';
   byId('clearToken').checked = true;
   await refresh();
-  assert.equal(gets, 2);
+  assert.equal(gets, 3);
   assert.equal(byId('discard').hidden, false);
   assert.equal(byId('allowedUsers').value, '200003');
   await submit();
-  assert.equal(gets, 3);
+  assert.equal(gets, 4);
   assert.equal(posts, 3);
   assert.match(String(byId('notice').textContent), /连接已关闭.*修改未保存.*保留原表单/);
   assert.equal(byId('allowedUsers').value, '200003');
@@ -94,15 +94,63 @@ test('保存遇到配置冲突时重新读取最新设置并说明当前状态�
   assert.match(String(byId('notice').textContent), /已连接.*保留原表单/);
   failRead = true;
   await (byId('discard').onclick as () => Promise<void>)();
-  assert.equal(gets, 4);
+  assert.equal(gets, 5);
   assert.equal(byId('allowedUsers').value, '200003');
   assert.equal(byId('accessToken').value, 'test-only');
   assert.equal(byId('form').inert, false);
   failRead = false;
   await (byId('discard').onclick as () => Promise<void>)();
-  assert.equal(gets, 5);
+  assert.equal(gets, 6);
   assert.equal(byId('allowedUsers').value, '200002');
   assert.equal(byId('accessToken').value, '');
   assert.equal(byId('clearToken').checked, false);
   assert.equal(byId('discard').hidden, true);
+});
+
+test('保存成功但回执迟到：再读一次当前设置，显示实际生效的开关和名单', async () => {
+  type Control = { value: string; type: string; checked: boolean; onsubmit?: (event: { preventDefault(): void }) => Promise<void>; [key: string]: unknown };
+  const control = (type = ''): Control => ({ value: '', type, checked: false, closest: () => ({ style: {} }),
+    replaceChildren() {}, add() {}, removeAttribute() {} });
+  const controls = new Map(html.filter(n => attr(n, 'id')).map(n => [attr(n, 'id')!, control(attr(n, 'type'))]));
+  const byId = (id: string) => { const node = controls.get(id); assert.ok(node, id); return node; };
+  let revision = 'rev-1';
+  let config = publicConfig(parseConfig({ enabled: true, connectionMode: 'attach', accountId: '100001', allowedUsers: ['200002', '200003'] }));
+  let staleOnNextGet = false;
+  let posts = 0;
+  runInNewContext(script, {
+    document: { getElementById: byId, createElement: () => control() },
+    Option: function (text: string, value: string) { return { text, value }; },
+    setInterval: () => 1,
+    clearInterval() {},
+    window: { addEventListener() {} },
+    fetch: async (url: string, init: { method: string; body?: string }) => {
+      if (url === '/plugins/qq/status') return { ok: true, json: async () => ({ state: 'online' }) };
+      assert.equal(url, '/plugins/qq/config');
+      if (init.method === 'GET') {
+        if (staleOnNextGet) {
+          // 另一窗口在 A 的保存之后又保存了一次：当前配置已经是启用 + 新名单。
+          staleOnNextGet = false;
+          revision = 'rev-3';
+          config = publicConfig(parseConfig({ ...config, enabled: true, allowedUsers: ['200002', '200004'] }));
+        }
+        return { ok: true, status: 200, json: async () => ({ config, revision, models: [], status: { state: config.enabled ? 'online' : 'disabled' } }) };
+      }
+      posts++;
+      const payload = JSON.parse(init.body!);
+      // A 的保存写盘成功，回执是这份「关闭」的配置；随后其他窗口又改过。
+      config = publicConfig(parseConfig(payload.config));
+      revision = 'rev-2';
+      staleOnNextGet = true;
+      return { ok: true, status: 200, json: async () => ({ config, revision, models: [], status: { state: 'disabled' } }) };
+    },
+  });
+  await setImmediate();
+  byId('enabled').checked = false;
+  await byId('form').onsubmit!({ preventDefault() {} });
+  assert.equal(posts, 1);
+  // 页面最后显示的是实际生效的最新配置，而不是这份迟到的回执。
+  assert.equal(byId('enabled').checked, true);
+  assert.equal(byId('allowedUsers').value, '200002\n200004');
+  assert.match(String(byId('notice').textContent), /其他窗口又更新了设置/);
+  assert.match(String(byId('notice').textContent), /已显示当前生效的配置/);
 });

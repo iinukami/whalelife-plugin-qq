@@ -146,8 +146,15 @@ byId('form').onsubmit=async e=>{
   lock(true);
   byId('notice').textContent='正在保存设置…';
   try{
-    applySettings(await api('config',{revision,...readForm()}));
-    byId('notice').textContent='设置已保存。';
+    const saved=await api('config',{revision,...readForm()});
+    applySettings(saved);
+    // 回执可能迟到：再读一次当前设置，让开关、连接状态和名单反映实际生效的最新配置。
+    let latest=saved;
+    try{latest=await api('config')}catch{}
+    if(latest.revision!==saved.revision){
+      applySettings(latest);
+      byId('notice').textContent='设置已保存；随后其他窗口又更新了设置，已显示当前生效的配置。';
+    }else byId('notice').textContent='设置已保存。';
   }catch(error){
     if(error.status===409)await conflict(error);
     else byId('notice').textContent=error.message;
