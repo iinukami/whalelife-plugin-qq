@@ -342,3 +342,16 @@ test('diagnostic setup exceptions cannot break new or already-running native con
   assert.deepEqual(f.counts(), { nativeLogins: 0, initialize: 1 });
   assert.deepEqual(f.events, ['sent', 'sent']);
 });
+
+test('a selection made before another scan is rejected once that desktop process switched accounts', async () => {
+  const root = await temporaryDirectory('whale-qq-attach-selection-'), signal = controller().signal;
+  let self: DesktopIdentity = identity;
+  const attach = new DesktopAttach(root, async () => [processInfo], async () => self);
+  const [before] = await attach.list(signal);
+  self = { ...identity, accountId: '100002', uid: 'u_other', nickname: 'Switched' };
+  const [after] = await attach.list(signal);
+  assert.equal(after.id, before.id);
+  await assert.rejects(attach.connect(before.id, config, signal, before.accountId), /所选账号已变化/);
+  await assert.rejects(readFile(join(root, 'data/desktop-attach/selected.json')), { code: 'ENOENT' });
+  assert.equal((await attach.connect(after.id, config, signal, after.accountId)).accountId, '100002');
+});
