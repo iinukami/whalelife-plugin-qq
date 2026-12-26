@@ -50,6 +50,15 @@ test('qq_send_voice sends a local WAV to a private friend once per action id', {
   assert.equal(sends().length, 1);
 });
 
+test('qq_send_voice accepts a WAV whose file name starts with two dots inside voiceSendDirs', { timeout: 30000 }, async t => {
+  const { f, dir, call } = await setup(t);
+  const dotted = join(dir, '..dot.wav'); await writeFile(dotted, wavFile());
+  const sent = await call({ userId: '200002', path: dotted, messageId: 'dot-1' });
+  assert.equal(sent.ok, true, String(sent.error));
+  assert.equal(sent.result.status, 'sent'); assert.equal(sent.result.confirmed, true);
+  assert.equal(f.calls.filter(c => c.action === 'send_private_msg').length, 1);
+});
+
 test('qq_send_voice rejects bad targets, missing or invalid WAV files and denied permission without sending', { timeout: 30000 }, async t => {
   const { f, dir, file, call } = await setup(t);
   const notWav = join(dir, 'voice.txt'); await writeFile(notWav, 'not audio');

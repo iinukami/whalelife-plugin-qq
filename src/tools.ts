@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative } from 'node:path';
+import { isAbsolute, relative, sep } from 'node:path';
 import type { Context, ToolSession } from 'whalelife';
 import { account, object, QQError, safeError } from './config.ts';
 import { digest } from './messages.ts';
@@ -24,7 +24,7 @@ async function voiceFilePath(input: string, dirs: string[]): Promise<string> {
     let root: string;
     try { root = await realpath(dir); } catch { continue; }
     const rel = relative(root, canonical);
-    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return canonical;
+    if (rel && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)) return canonical;
   }
   throw new QQError('input', 'path 不在允许发送语音的目录（voiceSendDirs）里，未发送。');
 }
@@ -109,7 +109,7 @@ export function registerQQTools(ctx: Context, current: () => QQRuntime | undefin
     schema: { type: 'object', properties: {
       userId: { type: 'string', description: '私聊收件人 QQ 号；与 groupId 二选一。' },
       groupId: { type: 'string', description: '群号；与 userId 二选一。' },
-      path: { type: 'string', description: '本地 WAV 文件的绝对路径；须在设置页「允许发送语音的目录」（voiceSendDirs）之内，是完整的 PCM WAV，大小不超过插件的媒体上限。' },
+      path: { type: 'string', description: '本地 WAV 文件的绝对路径；须在设置页「允许发送语音的目录」（voiceSendDirs）之内，是完整的 WAV（16 位 PCM 或 32 位浮点），大小不超过插件的媒体上限。' },
       messageId: { type: 'string', minLength: 1, maxLength: 128, description: '约定/动作的稳定 ID；重复调用不更换，不使用每次随机的新 ID。' },
     }, required: ['path', 'messageId'], additionalProperties: false },
     async run(args, session) {
