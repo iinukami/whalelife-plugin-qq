@@ -2,11 +2,14 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
 import type { Context, ToolSession } from 'whalelife';
 import { account, object, QQError, safeError } from './config.ts';
 import { digest } from './messages.ts';
 import type { QQRuntime } from './runtime.ts';
 import { blockedDelivery, unknownDelivery } from './text-delivery.ts';
+import { MAX_MEDIA_ACTION_BYTES, validateWavBytes } from './outbound-media.ts';
 
 export function registerQQTools(ctx: Context, current: () => QQRuntime | undefined) {
   const runtime = (allowOffline = false) => {
@@ -19,7 +22,7 @@ export function registerQQTools(ctx: Context, current: () => QQRuntime | undefin
   const failure = (error: unknown, session: ToolSession) => ({
     status: session.signal?.aborted ? 'cancelled' : 'blocked', confirmed: false,
     error: safeError(error), retryAutomatically: false,
-    delivery: error instanceof QQError && ['offline', 'permission', 'session', 'input', 'invalid_account', 'invalid_id', 'peer', 'binding', 'binding_retry_blocked', 'transient', 'reply_context'].includes(error.code)
+    delivery: error instanceof QQError && ['offline', 'permission', 'session', 'input', 'invalid_account', 'invalid_id', 'peer', 'binding', 'binding_retry_blocked', 'transient', 'reply_context', 'voice', 'size'].includes(error.code)
       ? blockedDelivery() : unknownDelivery(),
     ...(error instanceof QQError && error.code === 'binding_retry_blocked' ? { repeatBlocked: true } : {}),
   });
@@ -79,6 +82,53 @@ export function registerQQTools(ctx: Context, current: () => QQRuntime | undefin
         const result = await value.sendText({ userId, messageId: `model:${digest([session.id, input.messageId])}`, text: input.text },
           { sessionId: session.id, signal: session.signal, modelGenerated: true, transient: session.transientContext === true });
         return { ...result, userId, actionId: input.messageId, confirmed: result.status === 'sent', retryAutomatically: false };
+      } catch (error) { return failure(error, session); }
+    },
+  });
+  ctx.tools.register({
+    name: 'qq_send_voice', danger: 'ask', origin: { platform: 'QQ 私聊', action: '发送语音' },
+    description: '把本地一段 WAV 音频当作语音条发到 QQ：给 userId 发私聊，或给 groupId 发群，两者只能选一个。语音条每次单独发一条，不能附带文字。messageId 是约定/动作的稳定标识：同一动作重复调用保持同一 ID，不能换 ID 重试结果不确定的发送。只有 status=sent 且 confirmed=true 才算平台已确认。',
+    schema: { type: 'object', properties: {
+      userId: { type: 'string', description: '私聊收件人 QQ 号；与 groupId 二选一。' },
+      groupId: { type: 'string', description: '群号；与 userId 二选一。' },
+      path: { type: 'string', description: '本地 WAV 文件的完整路径；须是完整的 PCM WAV，大小不超过插件的媒体上限。' },
+      messageId: { type: 'string', minLength: 1, maxLength: 128, description: '约定/动作的稳定 ID；重复调用不更换，不使用每次随机的新 ID。' },
+    }, required: ['path', 'messageId'], additionalProperties: false },
+    async run(args, session) {
+      try {
+        const value = runtime(), input = object(args);
+        if (session.permission === 'off' || value.config.permission !== 'full')
+          throw new QQError('permission', 'QQ 主动发送未获得完全执行权限，未发送。');
+        if (!session.id || typeof session.id !== 'string') throw new QQError('session', '缺少可信会话归属，未发送。');
+        if (Object.keys(input).some(k => !['userId', 'groupId', 'path', 'messageId'].includes(k)))
+          throw new QQError('input', '语音发送参数无效，只接受 userId、groupId、path 和 messageId。');
+        const hasUser = typeof input.userId === 'string' && input.userId.trim() !== '';
+        const hasGroup = typeof input.groupId === 'string' && input.groupId.trim() !== '';
+        if (hasUser === hasGroup) throw new QQError('input', 'userId 和 groupId 必须且只能提供一个。');
+        if (typeof input.messageId !== 'string' || !input.messageId.trim() || input.messageId.length > 128 || /[\u0000-\u001f\u007f]/.test(input.messageId))
+          throw new QQError('input', 'messageId 须为 1–128 个字符的稳定动作 ID。');
+        if (typeof input.path !== 'string' || !input.path.trim() || input.path.includes('\u0000'))
+          throw new QQError('input', 'path 须为本地 WAV 文件的路径。');
+        const path = input.path.trim();
+        if (!/\.wav$/i.test(path)) throw new QQError('input', '语音条只收 WAV 文件（.wav）。');
+        const info = await stat(path).catch(() => { throw new QQError('input', '读取语音文件失败：文件不存在或无法访问。'); });
+        if (!info.isFile()) throw new QQError('input', 'path 不是文件。');
+        const limit = Math.min(value.config.maxMediaBytes, MAX_MEDIA_ACTION_BYTES);
+        if (!info.size || info.size > limit) throw new QQError('size', `语音文件大小须在 1 到 ${limit} 字节之间。`);
+        const bytes = await readFile(path);
+        validateWavBytes(bytes);
+        const actionId = `model:${digest([session.id, input.messageId])}`;
+        if (hasUser) {
+          const userId = account(input.userId);
+          const result = await value.sendMedia({ userId, actionId, sessionId: session.id, parts: [{
+            type: 'voice', id: createHash('sha256').update(bytes).digest('hex'), mime: 'audio/wav', base64: bytes.toString('base64') }] },
+            { signal: session.signal });
+          return { ...result, userId, actionId: input.messageId, confirmed: result.status === 'sent', retryAutomatically: false };
+        }
+        const groupId = account(input.groupId);
+        const receipt = await value.groups.sendMedia({ groupId, actionId, parts: [{
+          type: 'voice', mime: 'audio/wav', base64: bytes.toString('base64') }] }, { signal: session.signal });
+        return { ...receipt, groupId, actionId: input.messageId, confirmed: receipt.status === 'sent', retryAutomatically: false };
       } catch (error) { return failure(error, session); }
     },
   });
