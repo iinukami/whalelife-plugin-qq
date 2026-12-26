@@ -45,6 +45,14 @@ export class GroupConnection {
     signal.throwIfAborted();
     return normalizeGroupList(rows);
   }
+  /** 预检：该群当下是否被群聊插件授权（发语音这类动作在读文件前用；真正提交前还会再核一次）。 */
+  async checkScope(groupId: string, options?: GroupOptions) {
+    groupId = account(groupId);
+    const signal = this.signal(options);
+    await this.subscription.authorize(this.accountId, groupId);
+    signal.throwIfAborted();
+    return groupId;
+  }
   async groupInfo(groupId: string, options?: GroupOptions) {
     groupId = account(groupId);
     const signal = this.signal(options);

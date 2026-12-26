@@ -40,7 +40,7 @@ export function registerQQTools(ctx: Context, current: () => QQRuntime | undefin
   const failure = (error: unknown, session: ToolSession) => ({
     status: session.signal?.aborted ? 'cancelled' : 'blocked', confirmed: false,
     error: safeError(error), retryAutomatically: false,
-    delivery: error instanceof QQError && ['offline', 'permission', 'session', 'input', 'invalid_account', 'invalid_id', 'peer', 'binding', 'binding_retry_blocked', 'transient', 'reply_context', 'voice', 'size'].includes(error.code)
+    delivery: error instanceof QQError && ['offline', 'permission', 'session', 'input', 'invalid_account', 'invalid_id', 'peer', 'group_scope', 'binding', 'binding_retry_blocked', 'transient', 'reply_context', 'voice', 'size'].includes(error.code)
       ? blockedDelivery() : unknownDelivery(),
     ...(error instanceof QQError && error.code === 'binding_retry_blocked' ? { repeatBlocked: true } : {}),
   });
@@ -136,6 +136,14 @@ export function registerQQTools(ctx: Context, current: () => QQRuntime | undefin
           throw new QQError('input', 'path 须为本地 WAV 文件的路径。');
         const path = input.path.trim();
         if (!/\.wav$/i.test(path)) throw new QQError('input', '语音条只收 WAV 文件（.wav）。');
+        // 目标授权预检（在读文件之前）：好友须在白名单且不是本人；群须已被群聊插件授权。
+        // 真正提交前各条路径还会再核一次，排队期间撤销授权仍能拦住。
+        if (hasUser) {
+          if (!value.config.allowedUsers.includes(userId) || userId === value.config.accountId)
+            throw new QQError('peer', '发送对象不在私聊白名单内。');
+        } else {
+          await value.groups.checkScope(groupId, { signal: session.signal });
+        }
         // 来源校验在读文件之前：只收配置目录里的普通 WAV。
         if (!value.config.voiceSendDirs.length) throw new QQError('input', '未配置允许发送语音的目录（voiceSendDirs），未发送。');
         const file = await voiceFilePath(path, value.config.voiceSendDirs);
