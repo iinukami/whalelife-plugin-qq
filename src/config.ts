@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
+import { isAbsolute } from 'node:path';
 import type { Context, Permission } from 'whalelife';
 
 export class QQError extends Error {
@@ -41,6 +42,7 @@ export interface Config {
   requestTimeoutMs: number; reconnectMaxMs: number; minReplyIntervalMs: number;
   maxMessageChars: number; maxMediaBytes: number; maxMediaItems: number;
   mediaHosts: string[];
+  voiceSendDirs: string[];
   segmentedReply: SegmentedReply;
   showReplyReasoning: boolean;
   galleryEnabled: boolean;
@@ -55,6 +57,7 @@ export const defaults: Config = {
   requestTimeoutMs: 30000, reconnectMaxMs: 30000, minReplyIntervalMs: 1500,
   maxMessageChars: 16000, maxMediaBytes: 20 * 1024 * 1024, maxMediaItems: 8,
   mediaHosts: [...legacyMediaHosts, 'multimedia.nt.qq.com.cn'],
+  voiceSendDirs: [],
   segmentedReply: segmentationDefaults,
   showReplyReasoning: true,
   galleryEnabled: true,
@@ -135,6 +138,12 @@ export function parseConfig(input: unknown): Config {
     const host = str(x, '媒体域名').toLowerCase();
     if (!/^[a-z0-9.-]+$/.test(host) || host.includes('..')) throw new QQError('config', '媒体域名配置无效。');
     return host;
+  });
+  if (!Array.isArray(v.voiceSendDirs) || v.voiceSendDirs.length > 20) throw new QQError('config', '允许发送语音的目录最多 20 条。');
+  cfg.voiceSendDirs = v.voiceSendDirs.map((x: unknown) => {
+    const dir = str(x, '语音目录', 500);
+    if (!dir || !isAbsolute(dir)) throw new QQError('config', '允许发送语音的目录须为绝对路径。');
+    return dir;
   });
   // Repair the unchanged pre-0.5.1 default list, while preserving custom policies.
   if (cfg.mediaHosts.length === legacyMediaHosts.length && legacyMediaHosts.every(h => cfg.mediaHosts.includes(h)))
