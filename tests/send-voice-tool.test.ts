@@ -3,7 +3,7 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fixture } from './fixture.ts';
@@ -23,10 +23,10 @@ function wavFile() {
 }
 
 async function setup(t: TestContext) {
-  const f = await fixture(t, { temporaryDirectory, includeQzone: false, config: { permission: 'full' } });
+  const dir = await temporaryDirectory('whale-qq-voice-tool-');
+  const f = await fixture(t, { temporaryDirectory, includeQzone: false, config: { permission: 'full', voiceSendDirs: [dir] } });
   await f.online();
   const sessionId = await f.app.sessions.create('synthetic voice tool');
-  const dir = await temporaryDirectory('whale-qq-voice-tool-');
   const file = join(dir, 'voice.wav');
   await writeFile(file, wavFile());
   const call = (args: unknown, permission = 'full') => f.app.tools.call('qq_send_voice', args, { id: sessionId, permission });
@@ -103,14 +103,57 @@ test('qq_send_voice sends a group voice message only to an authorized group', { 
 });
 
 test('qq_send_voice does not send while the plugin permission is not full', { timeout: 30000 }, async t => {
-  const f = await fixture(t, { temporaryDirectory, includeQzone: false, config: { permission: 'ask' } });
+  const dir = await temporaryDirectory('whale-qq-voice-tool-');
+  const f = await fixture(t, { temporaryDirectory, includeQzone: false, config: { permission: 'ask', voiceSendDirs: [dir] } });
   await f.online();
   const sessionId = await f.app.sessions.create('synthetic voice tool permission');
-  const dir = await temporaryDirectory('whale-qq-voice-tool-');
   const file = join(dir, 'voice.wav'); await writeFile(file, wavFile());
   const r = await f.app.tools.call('qq_send_voice', { userId: '200002', path: file, messageId: 'perm-1' }, { id: sessionId, permission: 'full' });
   assert.equal(r.ok, true, String(r.error));
   assert.equal(r.result.status, 'blocked');
   assert.equal(r.result.confirmed, false);
+  assert.equal(f.calls.filter(c => c.action === 'send_private_msg').length, 0);
+});
+
+test('qq_send_voice takes exactly one target key and only reads WAV files inside voiceSendDirs', { timeout: 30000 }, async t => {
+  const { f, dir, file, call } = await setup(t);
+  const outsideDir = await temporaryDirectory('whale-qq-voice-outside-');
+  const outside = join(outsideDir, 'outside.wav'); await writeFile(outside, wavFile());
+  const nestedDir = join(dir, 'nested'); await mkdir(nestedDir, { recursive: true });
+  const nested = join(nestedDir, 'nested.wav'); await writeFile(nested, wavFile());
+  const before = f.calls.filter(c => c.action === 'send_private_msg').length;
+  for (const bad of [
+    { userId: 200002, path: file, messageId: 'mix-1' },
+    { groupId: 200002, path: file, messageId: 'mix-1b' },
+    { userId: '200002', groupId: 200002, path: file, messageId: 'mix-2' },
+    { userId: '200002', groupId: null, path: file, messageId: 'mix-3' },
+    { userId: '200002', groupId: '', path: file, messageId: 'mix-4' },
+    { userId: '200002', groupId: '   ', path: file, messageId: 'mix-4b' },
+    { userId: '', path: file, messageId: 'mix-5' },
+    { userId: null, path: file, messageId: 'mix-6' },
+    { userId: '200002', path: outside, messageId: 'out-1' },
+    { userId: '200002', path: 'voice.wav', messageId: 'rel-1' },
+  ]) {
+    const r = await call(bad);
+    assert.equal(r.ok, true, String(r.error));
+    assert.notEqual(r.result.status, 'sent');
+    assert.equal(r.result.confirmed, false);
+  }
+  assert.equal(f.calls.filter(c => c.action === 'send_private_msg').length, before);
+  const ok = await call({ userId: '200002', path: nested, messageId: 'good-1' });
+  assert.equal(ok.ok, true, String(ok.error));
+  assert.equal(ok.result.status, 'sent');
+  assert.equal(f.calls.filter(c => c.action === 'send_private_msg').length, before + 1);
+});
+
+test('qq_send_voice sends nothing when voiceSendDirs is not configured', { timeout: 30000 }, async t => {
+  const dir = await temporaryDirectory('whale-qq-voice-tool-');
+  const file = join(dir, 'voice.wav'); await writeFile(file, wavFile());
+  const f = await fixture(t, { temporaryDirectory, includeQzone: false, config: { permission: 'full' } });
+  await f.online();
+  const sessionId = await f.app.sessions.create('synthetic voice tool no dirs');
+  const r = await f.app.tools.call('qq_send_voice', { userId: '200002', path: file, messageId: 'nodir-1' }, { id: sessionId, permission: 'full' });
+  assert.equal(r.ok, true, String(r.error));
+  assert.notEqual(r.result.status, 'sent');
   assert.equal(f.calls.filter(c => c.action === 'send_private_msg').length, 0);
 });

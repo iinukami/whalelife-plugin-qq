@@ -3,13 +3,31 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, relative } from 'node:path';
 import type { Context, ToolSession } from 'whalelife';
 import { account, object, QQError, safeError } from './config.ts';
 import { digest } from './messages.ts';
 import type { QQRuntime } from './runtime.ts';
 import { blockedDelivery, unknownDelivery } from './text-delivery.ts';
 import { MAX_MEDIA_ACTION_BYTES, validateWavBytes } from './outbound-media.ts';
+
+/** 语音条允许发的文件：必须是配置里 voiceSendDirs 目录之下的普通 .wav 文件（不跟链接跳出去）。 */
+async function voiceFilePath(input: string, dirs: string[]): Promise<string> {
+  if (!isAbsolute(input)) throw new QQError('input', 'path 须为绝对路径。');
+  const link = await lstat(input).catch(() => null);
+  if (!link) throw new QQError('input', '读取语音文件失败：文件不存在或无法访问。');
+  if (!link.isFile()) throw new QQError('input', 'path 须是普通文件（不能是链接或目录）。');
+  let canonical: string;
+  try { canonical = await realpath(input); } catch { throw new QQError('input', '读取语音文件失败：文件不存在或无法访问。'); }
+  for (const dir of dirs) {
+    let root: string;
+    try { root = await realpath(dir); } catch { continue; }
+    const rel = relative(root, canonical);
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return canonical;
+  }
+  throw new QQError('input', 'path 不在允许发送语音的目录（voiceSendDirs）里，未发送。');
+}
 
 export function registerQQTools(ctx: Context, current: () => QQRuntime | undefined) {
   const runtime = (allowOffline = false) => {
@@ -91,7 +109,7 @@ export function registerQQTools(ctx: Context, current: () => QQRuntime | undefin
     schema: { type: 'object', properties: {
       userId: { type: 'string', description: '私聊收件人 QQ 号；与 groupId 二选一。' },
       groupId: { type: 'string', description: '群号；与 userId 二选一。' },
-      path: { type: 'string', description: '本地 WAV 文件的完整路径；须是完整的 PCM WAV，大小不超过插件的媒体上限。' },
+      path: { type: 'string', description: '本地 WAV 文件的绝对路径；须在设置页「允许发送语音的目录」（voiceSendDirs）之内，是完整的 PCM WAV，大小不超过插件的媒体上限。' },
       messageId: { type: 'string', minLength: 1, maxLength: 128, description: '约定/动作的稳定 ID；重复调用不更换，不使用每次随机的新 ID。' },
     }, required: ['path', 'messageId'], additionalProperties: false },
     async run(args, session) {
@@ -102,30 +120,38 @@ export function registerQQTools(ctx: Context, current: () => QQRuntime | undefin
         if (!session.id || typeof session.id !== 'string') throw new QQError('session', '缺少可信会话归属，未发送。');
         if (Object.keys(input).some(k => !['userId', 'groupId', 'path', 'messageId'].includes(k)))
           throw new QQError('input', '语音发送参数无效，只接受 userId、groupId、path 和 messageId。');
-        const hasUser = typeof input.userId === 'string' && input.userId.trim() !== '';
-        const hasGroup = typeof input.groupId === 'string' && input.groupId.trim() !== '';
+        // 严格二选一：按“键是否出现”判断，数字、null、空白也算提供了（不能被当成没填）。
+        const hasUser = Object.prototype.hasOwnProperty.call(input, 'userId');
+        const hasGroup = Object.prototype.hasOwnProperty.call(input, 'groupId');
         if (hasUser === hasGroup) throw new QQError('input', 'userId 和 groupId 必须且只能提供一个。');
+        if (hasUser && (typeof input.userId !== 'string' || !input.userId.trim()))
+          throw new QQError('input', 'userId 须为非空字符串（数字 QQ 请写成字符串）。');
+        if (hasGroup && (typeof input.groupId !== 'string' || !input.groupId.trim()))
+          throw new QQError('input', 'groupId 须为非空字符串（数字群号请写成字符串）。');
+        const userId = hasUser ? account(String(input.userId).trim()) : '';
+        const groupId = hasGroup ? account(String(input.groupId).trim()) : '';
         if (typeof input.messageId !== 'string' || !input.messageId.trim() || input.messageId.length > 128 || /[\u0000-\u001f\u007f]/.test(input.messageId))
           throw new QQError('input', 'messageId 须为 1–128 个字符的稳定动作 ID。');
         if (typeof input.path !== 'string' || !input.path.trim() || input.path.includes('\u0000'))
           throw new QQError('input', 'path 须为本地 WAV 文件的路径。');
         const path = input.path.trim();
         if (!/\.wav$/i.test(path)) throw new QQError('input', '语音条只收 WAV 文件（.wav）。');
-        const info = await stat(path).catch(() => { throw new QQError('input', '读取语音文件失败：文件不存在或无法访问。'); });
-        if (!info.isFile()) throw new QQError('input', 'path 不是文件。');
+        // 来源校验在读文件之前：只收配置目录里的普通 WAV。
+        if (!value.config.voiceSendDirs.length) throw new QQError('input', '未配置允许发送语音的目录（voiceSendDirs），未发送。');
+        const file = await voiceFilePath(path, value.config.voiceSendDirs);
+        const info = await stat(file).catch(() => { throw new QQError('input', '读取语音文件失败：文件不存在或无法访问。'); });
+        if (!info.size) throw new QQError('size', '语音文件为空。');
         const limit = Math.min(value.config.maxMediaBytes, MAX_MEDIA_ACTION_BYTES);
-        if (!info.size || info.size > limit) throw new QQError('size', `语音文件大小须在 1 到 ${limit} 字节之间。`);
-        const bytes = await readFile(path);
+        if (info.size > limit) throw new QQError('size', `语音文件大小须不超过 ${limit} 字节。`);
+        const bytes = await readFile(file);
         validateWavBytes(bytes);
         const actionId = `model:${digest([session.id, input.messageId])}`;
         if (hasUser) {
-          const userId = account(input.userId);
           const result = await value.sendMedia({ userId, actionId, sessionId: session.id, parts: [{
             type: 'voice', id: createHash('sha256').update(bytes).digest('hex'), mime: 'audio/wav', base64: bytes.toString('base64') }] },
             { signal: session.signal });
           return { ...result, userId, actionId: input.messageId, confirmed: result.status === 'sent', retryAutomatically: false };
         }
-        const groupId = account(input.groupId);
         const receipt = await value.groups.sendMedia({ groupId, actionId, parts: [{
           type: 'voice', mime: 'audio/wav', base64: bytes.toString('base64') }] }, { signal: session.signal });
         return { ...receipt, groupId, actionId: input.messageId, confirmed: receipt.status === 'sent', retryAutomatically: false };

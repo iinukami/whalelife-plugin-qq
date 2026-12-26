@@ -85,7 +85,7 @@ const unregister = qq.registerGroupReceiver(onGroupEvent, {
 
 其他插件可检测 `qq.outboundVoiceApiVersion === '1.0.0'`，调用 `qq.sendMedia({ sessionId, userId, actionId, personaId, parts: [{ type: 'voice', id, mime: 'audio/wav', base64 }] }, { signal })`。一次发送一条独立语音，`id` 为 WAV 字节的 SHA-256 小写十六进制，`base64` 为不带前缀的编码。大小受 QQ 单项媒体限制及 25 MiB 上限约束。稳定的动作 ID 对应同一份音频；可用 `qq.mediaDelivery({ sessionId, userId, actionId })` 查回执。获得有效平台消息 ID 才确认发送，提交后结果未知时禁止重发。QQ 的回执记录只保存摘要、元数据与状态。
 
-模型还可以用 `qq_send_voice({ path, messageId, userId, groupId })` 把本地一个完整的 WAV 文件直接发成语音条：给 `userId` 发私聊语音条，给 `groupId` 发群语音，两者只能选一个。`path` 只接受 `.wav`，发送前校验 WAV 结构并受媒体大小上限约束；`messageId` 是约定/动作的稳定 ID，同一动作重复调用不会重发。语音条每次单独发送，不能附带文字；群发送还要求该群已被群接收器授权。权限不足或校验失败时不会提交。
+模型还可以用 `qq_send_voice({ path, messageId, userId, groupId })` 把本地一个完整的 WAV 文件直接发成语音条：给 `userId` 发私聊语音条，给 `groupId` 发群语音，两者必须且只能提供一个（传数字或空值也算提供了）。`path` 须是绝对路径且位于设置页「允许发送语音的目录」（`voiceSendDirs`，默认空，留空时不允许发送）之下的普通 `.wav` 文件，不跟符号链接/联接跳出去；来源校验在读文件之前，之后校验 WAV 结构并受媒体大小上限约束；`messageId` 是约定/动作的稳定 ID，同一动作重复调用不会重发。语音条每次单独发送，不能附带文字；群发送还要求该群已被群接收器授权。权限不足或校验失败时不会提交。
 
 - Windows 桌面模式复用桌面 QQ 登录；首次使用需要本人完成登录/手机验证。不会修改 QQ 快捷方式。
 - 外部模式连接已有 OneBot v11 服务，地址和令牌由用户配置。
