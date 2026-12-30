@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Context, ChannelAdapter, OutgoingMessage } from 'whalelife';
 import { QQRuntime } from '../src/runtime.ts';
-import { QQError, defaults, segmentationDefaults } from '../src/config.ts';
+import { QQError, defaults, segmentationDefaults, safeError, isConnectionError } from '../src/config.ts';
 import { textDeliveryReceipt } from '../src/text-delivery.ts';
 import { fixture, until } from './fixture.ts';
 
@@ -139,4 +139,30 @@ test('auto reply offline is recorded once and available to the next model turn, 
   f.send({ message_id: 2, message: [{ type: 'text', data: { text: '刚才 QQ 自动回复投递结果如何，发出了几段？' } }] });
   await until(async () => (await f.status()).recent.some((n: any) => n.messageId === '2' && n.status === 'sent'));
   assert.equal(f.calls.filter(c => c.action === 'send_private_msg').length, 1);
+});
+
+
+test('a delivery rejected before any part is planned still leaves a record and reads as not_sent', () => {
+  const receipt = textDeliveryReceipt({ version: 1, fingerprint: 'f', partCount: 0, parts: [], blocked: '发送对象不在私聊白名单内。' });
+  assert.equal(receipt.outcome, 'not_sent'); assert.equal(receipt.totalParts, 0); assert.equal(receipt.sentParts, 0);
+  assert.match(receipt.summary, /原因：发送对象不在私聊白名单内/);
+  const plain = textDeliveryReceipt({ version: 1, fingerprint: 'f', partCount: 0, parts: [] });
+  assert.equal(plain.outcome, 'not_sent'); assert.ok(!plain.summary.includes('原因：'));
+  // 旧记录（partCount 0 但带 texts）不受影响
+  assert.equal(textDeliveryReceipt({ version: 1, fingerprint: 'f', partCount: 0, texts: [], parts: [] }).outcome, 'not_sent');
+});
+
+test('socket errors and host busy errors get readable codes; secrets stay redacted', () => {
+  const socket = Object.assign(Error('read ECONNRESET'), { code: 'ECONNRESET' });
+  assert.equal(isConnectionError(socket), true);
+  assert.match(safeError(socket), /连接中断（ECONNRESET）/);
+  assert.equal(isConnectionError(new QQError('disconnected', 'x')), true);
+  assert.equal(isConnectionError(new QQError('busy', 'x')), false);
+  assert.equal(isConnectionError(Error('plain')), false);
+  const busy = safeError(Error('会话正在处理，请稍后重试'));
+  assert.equal(busy, '会话正在处理，请稍后重试');
+  assert.match(safeError(Error('会话维护或处理中，请稍后重试绑定')), /会话维护或处理中/);
+  const leaked = safeError(new TypeError('GET https://x.test/a?token=abcdef123456 Bearer SECRETSECRETSECRET failed'));
+  assert.ok(!leaked.includes('abcdef123456') && !leaked.includes('SECRETSECRETSECRET'));
+  assert.match(leaked, /TypeError/);
 });

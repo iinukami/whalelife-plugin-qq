@@ -303,6 +303,14 @@ export class OneBot {
     for (const call of this.pending.values()) { call.dispose(); call.reject(error); }
     this.pending.clear();
   }
+  /** A send failed at the socket level: drop this socket so the close handler reconnects. */
+  dropForReconnect() {
+    if (this.stopped) return;
+    this.online = false;
+    const ws = this.socket;
+    if (!ws) return;
+    try { ws.terminate(); } catch { /* already closed */ }
+  }
   stop = () => {
     if (this.stopped) return;
     this.stopped = true; this.online = false;

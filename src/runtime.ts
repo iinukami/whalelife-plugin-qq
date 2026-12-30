@@ -4,7 +4,7 @@
  */
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Context, ChannelHandle, ChannelTurn, OutgoingMessage, ToolSession } from 'whalelife';
-import { object, account, id, safeError, QQError, type Config } from './config.ts';
+import { object, account, id, isConnectionError, safeError, QQError, type Config } from './config.ts';
 import { TemporaryDrafts, type DraftKey } from './temporary-drafts.ts';
 import { OneBot, type LinkState } from './onebot.ts';
 import { MediaReader, type QQChannelImage } from './media.ts';
@@ -430,6 +430,22 @@ export class QQRuntime {
     let ledger: Delivery | undefined, failure: unknown, failed = false, freshTarget: string | undefined;
     try { freshTarget = await this.deliverParts(message, signal, value => { ledger = value; }); }
     catch (error) { failed = true; failure = error; }
+    if (failed) this.noteConnectionFailure(failure);
+    // A rejection before any part was planned used to leave no record at all, so a
+    // later review could not tell "blocked" from "lost". Keep a small stub ledger
+    // (no text, only a hash and the reason) when nothing was written yet.
+    if (failed && !ledger) {
+      try {
+        const file = `delivery-${digest(message.deliveryId)}.json`;
+        const saved = await this.ctx.config.read<Partial<Delivery>>(file);
+        if (!Object.keys(saved).length) {
+          const record: Delivery = { version: 1, fingerprint: digest([message.peer, message.text]), partCount: 0, parts: [],
+            blocked: safeError(failure) };
+          await this.ctx.config.save(file, record);
+          ledger = record;
+        }
+      } catch { /* recording the failure must not replace the original error */ }
+    }
     const receipt = ledger ? textDeliveryReceipt(ledger) : unknownDelivery();
     this.deliveryResults.set(message.deliveryId, receipt);
     if (this.deliveryResults.size > 128) this.deliveryResults.delete(this.deliveryResults.keys().next().value!);
@@ -454,6 +470,14 @@ export class QQRuntime {
       throw new QQError(failure instanceof QQError ? failure.code : 'delivery', receipt.summary + ' ' + safeError(failure));
     }
     return freshTarget;
+  }
+  // A socket-level failure means the link is no longer usable; do not keep
+  // reporting "online" until the next heartbeat notices.
+  private noteConnectionFailure(error: unknown) {
+    if (!isConnectionError(error) || this.state.state !== 'online') return;
+    this.state = { state: 'disconnected', error: '发送请求时连接中断，正在重新连接。' };
+    try { this.ctx.emit('plugin:qq:connection-changed', { accountId: this.config.accountId, state: 'disconnected' }); } catch { /* advisory */ }
+    this.bot.dropForReconnect();
   }
   private async sendReplyReasoning(target: string, reasoning: string, signal: AbortSignal) {
     const label = '【思考过程】\n';

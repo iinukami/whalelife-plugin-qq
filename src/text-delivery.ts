@@ -4,7 +4,7 @@
  */
 export interface Delivery {
   version: 1; fingerprint: string; transient?: true; partCount?: number; texts?: string[]; intervals?: number[];
-  reportFailure?: boolean;
+  reportFailure?: boolean; blocked?: string;
   parts: { state: 'pending' | 'sent' | 'failed'; messageId?: string; notSent?: true }[];
 }
 export interface TextDeliveryReceipt {
@@ -26,6 +26,9 @@ export function blockedDelivery(): TextDeliveryReceipt {
 export function textDeliveryReceipt(ledger: Delivery): TextDeliveryReceipt {
   const total = ledger.texts?.length ?? ledger.partCount;
   if (!Number.isInteger(total) || total! < 0 || total! > 64 || !Array.isArray(ledger.parts) || ledger.parts.length > total!) return unknownDelivery();
+  if (total === 0) return { outcome: 'not_sent', scope: 'action', totalParts: 0, sentParts: 0, notSentParts: 0, unknownParts: 0,
+    unattemptedParts: 0, readStatus: 'unknown',
+    summary: `QQ 投递未发出：本次在提交发送前就被拒绝，没有任何分段提交。${ledger.blocked ? '原因：' + ledger.blocked : ''}不要自动重发或更换动作 ID 重试。` };
   let sent = 0, unknown = 0, unattempted = 0;
   for (let i = 0; i < total!; i++) {
     const part = ledger.parts[i];

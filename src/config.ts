@@ -10,8 +10,48 @@ export class QQError extends Error {
   readonly notSent: boolean;
   constructor(code: string, message: string, notSent = false) { super(message); this.code = code; this.notSent = notSent; }
 }
+// Low-level socket errors are plain Errors from Node. Give them a stable code so
+// callers can tell "connection dropped" apart from an unknown failure.
+const connectionCodes = new Set(['ECONNRESET', 'EPIPE', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH',
+  'ENETUNREACH', 'ERR_SOCKET_CLOSED', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
+function redact(text: string) {
+  let out = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  out = out.replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/g, '$1?…');
+  out = out.replace(/\b(Bearer|token|access[_-]?token|password|secret)\s*[:=]?\s*[A-Za-z0-9._\-]{6,}/gi, '$1 [已隐去]');
+  out = out.replace(/\b[A-Za-z0-9_\-]{32,}\b/g, '[已隐去]');
+  if (out.length > 120) out = out.slice(0, 120) + '…';
+  return out;
+}
+// Host-thrown plain Errors for a busy or maintenance-locked session carry a readable
+// reason; give them a stable code instead of falling into the opaque branch below.
+function classifyHostError(error: unknown): QQError | undefined {
+  if (!(error instanceof Error) || error instanceof QQError) return undefined;
+  const text = error.message || '';
+  if (text.includes('会话正在处理')) return new QQError('busy', text);
+  if (text.includes('维护')) return new QQError('maintenance', text);
+  const code = (error as Error & { code?: unknown }).code;
+  if (typeof code === 'string' && connectionCodes.has(code))
+    return new QQError('connection', `连接中断（${code}）${text ? '：' + redact(text) : ''}`);
+  return undefined;
+}
+export function isConnectionError(error: unknown): boolean {
+  if (error instanceof QQError) return error.code === 'disconnected' || error.code === 'connection';
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && connectionCodes.has(code);
+}
 export function safeError(error: unknown): string {
-  return error instanceof QQError ? error.message : '操作未完成，请检查连接或配置；敏感错误详情未输出。';
+  const known = classifyHostError(error);
+  if (known) return known.message;
+  if (error instanceof QQError) return error.message;
+  // Anything else used to collapse into one opaque sentence. Keep the error name,
+  // code and a redacted message excerpt so the failure can still be diagnosed.
+  if (error instanceof Error) {
+    const code = (error as Error & { code?: unknown }).code;
+    const label = [error.name || 'Error', code === undefined ? '' : String(code)].filter(Boolean).join(' ');
+    const text = redact(error.message || '');
+    return `操作未完成（${label}）${text ? '：' + text : ''}`;
+  }
+  return '操作未完成，请检查连接或配置；敏感错误详情未输出。';
 }
 export function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
