@@ -17,6 +17,7 @@ ${externalOnly ? '' : `<label class="wide">桌面 QQ 程序路径<input id="qqPa
 <label class="check wide"><input id="clearToken" type="checkbox">清除已保存令牌</label>
 <label>工具权限<select id="permission"><option value="off">off · 不执行工具</option><option value="ask">ask · 仅直接允许的工具</option><option value="full">full · 执行已授权工具</option></select><small>ask 当前没有交互审批队列，需批准的调用会被拒绝。</small></label>
 <div class="wide"><label class="check"><input id="showReplyReasoning" type="checkbox" aria-describedby="reasoningHint">显示公开思考</label><small id="reasoningHint">主干开启渠道思考展示时，QQ 私聊会在回复后单独显示公开思考。</small></div>
+<div class="wide"><label class="check"><input id="voiceOnlyReply" type="checkbox" aria-describedby="voiceOnlyHint">纯语音回复</label><small id="voiceOnlyHint">仅限私聊。当 qq_say 成功用语音回复你时，省略随后的文字。不会强制每次都发语音。需要文字时，在消息末尾加「+文字」。旧版主干仍按原方式回复。</small></div>
 <label class="wide">私聊白名单<textarea id="allowedUsers" placeholder="每行一个 QQ 号"></textarea><small>这些好友共用网页当前会话的历史和记忆，网页切换后下一条消息跟随；旧版主干保留原有独立会话。</small></label></div></section>
 <section class="card"><h2>消息分段</h2><label class="check"><input id="segEnabled" type="checkbox">启用正则分段回复</label><div id="segOptions" hidden><div class="grid">
 <label class="check wide"><input id="segOnlyLLM" type="checkbox">仅对 LLM 结果分段</label>
@@ -66,6 +67,7 @@ ${externalOnly ? `function mode(){byId('modeHint').textContent='本机回环地�
 function options(id,items){const s=byId(id);s.replaceChildren(new Option(id==='visionModelId'?'未配置辅助模型':'请选择',''));for(const x of items)s.add(new Option(x.name,x.id));}
 function status(v){byId('videoStatus').textContent=v.videoAvailable?'已连接视听理解，可接收视频。':'视频识别暂不可用，请安装并启用视听理解。文字、图片和语音条仍可使用。';byId('mergeStatus').textContent=v.incomingMerge?.supported===false?'当前宿主不支持处理中追加，仍按原方式逐条回复。':v.incomingMerge?.enabled===false?'已关闭合并，按原方式逐条回复。':v.incomingMerge?.supported?'已启用处理中追加。':'连接后检查可用性。';byId("galleryOptions").hidden=v.mediaBridge?.mode!=="builtin";byId("galleryStatus").textContent=v.mediaBridge?.active?"图库可用：她可以收藏和发送图片，动图保留原图。":v.mediaBridge?.mode==="legacy"?"旧宿主通过插件管理启停图库接入。":v.mediaBridge?.enabled===false?"已关闭 QQ 的图库使用，识图和聊天仍可使用。":"图库暂不可用，启用或恢复图库后会自动接入；识图和聊天仍可使用。";const names={online:'已连接',connecting:'连接中',disconnected:'等待连接',stopped:'已停止',unconfigured:'等待配置',disabled:'连接已关闭',preparing:'正在校验托管组件',starting:'正在启动托管组件',waiting_login:'等待 QQ 扫码登录',failed:'托管组件已停止'};byId('status').textContent=(names[v.state]||v.state)+(v.engine?.accountId?' · QQ '+v.engine.accountId:'')+(v.error?' · '+v.error:'');${externalOnly ? '' : `const waiting=v.engine?.state==='waiting_login',qr=waiting?v.engine.qrCode:'';byId('loginPanel').hidden=!['preparing','starting','waiting_login'].includes(v.engine?.state);byId('refreshQR').disabled=!waiting;byId('loginQR').hidden=!qr;byId('loginHint').textContent=[v.engine?.loginNotice,qr?'请用机器人账号的手机 QQ 扫码，并在手机上确认登录。':(v.engine?.error||(waiting?'二维码尚未生成，可点击下方按钮重新获取。':'正在准备扫码登录，请稍候…'))].filter(Boolean).join(' ');if(qr)byId('loginQR').src=qr;else byId('loginQR').removeAttribute('src');`}byId('recent').replaceChildren(...(v.recent||[]).slice(0,6).map(n=>{const li=document.createElement('li');li.textContent=new Date(n.at).toLocaleTimeString()+' · '+n.status+(n.messageId?' · 消息 '+n.messageId:'')+(n.detail?' · '+n.detail:'');return li}));}
 function applySettings(v){current=v.config;revision=v.revision;options('visionModelId',v.models.filter(m=>['chat','custom'].includes(m.type)));options('sttModelId',v.models.filter(m=>m.type==='stt'));for(const key of fields)byId(key).value=current[key];byId('allowedUsers').value=current.allowedUsers.join('\\n');byId('mediaHosts').value=current.mediaHosts.join('\\n');byId('voiceSendDirs').value=(current.voiceSendDirs||[]).join('\\n');byId('enabled').checked=current.enabled;byId('galleryEnabled').checked=current.galleryEnabled!==false;byId('mergeIncoming').checked=current.mergeIncoming!==false;byId('showReplyReasoning').checked=current.showReplyReasoning!==false;byId('tokenState').textContent=current.hasAccessToken?'已保存令牌，留空可保留':'尚未保存令牌';loadSegmentation(current.segmentedReply);mode();status(v.status);
+  byId('voiceOnlyReply').checked=current.voiceOnlyReply===true;
   byId('accessToken').value='';byId('clearToken').checked=false;
   byId('discard').hidden=true;
   baseline=otherSettings();
@@ -79,6 +81,7 @@ function readForm(){
   config.galleryEnabled=byId('galleryEnabled').checked;
   config.mergeIncoming=byId('mergeIncoming').checked;
   config.showReplyReasoning=byId('showReplyReasoning').checked;
+  config.voiceOnlyReply=byId('voiceOnlyReply').checked;
   config.allowedUsers=byId('allowedUsers').value.split(/[\\s,，]+/).filter(Boolean);
   config.mediaHosts=byId('mediaHosts').value.split(/[\\s,，]+/).filter(Boolean);
   config.voiceSendDirs=byId('voiceSendDirs').value.split(/[\\r\\n]+/).map(x=>x.trim()).filter(Boolean);

@@ -24,7 +24,18 @@ import { confirmedTransientParts, textDeliveryReceipt, unknownDelivery, type Del
 import { TextContinuations, textDeliveryError, blockedTextDelivery, type DeliveryKey, type DeliveryList, type DeliveryDecision, type DeliverySource } from './text-continuation.ts';
 
 interface Inbox { version: 1; fingerprint: string; state: 'preparing' | 'ready' | 'failed'; text?: string; sessionId?: string; nativeImages?: true; }
-type IncomingBinding = { peer: string; sessionId: string; messageId: string };
+type IncomingBinding = { peer: string; sessionId: string; messageId: string; keepText: boolean };
+// Optional on older hosts. Only the host can verify the actual tool and current RPC invocation.
+type VoiceReplyHandle = {
+  confirmToolReply?(receipt: {
+    sessionId: string; peer: string; toolName: 'qq_say'; deliveryId: string;
+    status: 'sent'; confirmed: true; duplicate: false; historyText: string;
+  }): Promise<boolean>;
+};
+function requestsText(event: PrivateEvent) {
+  const text = event.segments.filter(s => s.type === 'text').map(s => s.data.text).join('');
+  return /[+＋]\s*文字[。！!？?\s]*$/u.test(text);
+}
 type TimelineReference = Pick<OutgoingMessage, 'sessionId' | 'peer' | 'deliveryId'> & { messageId: string };
 type TurnResult = Awaited<ReturnType<ChannelHandle['receive']>>;
 type ActiveTurn = { handle: ChannelTurn; result: Promise<TurnResult> };
@@ -38,7 +49,7 @@ export class QQRuntime {
   private space: SpaceTransport;
   readonly spaceWeb: SpaceWebTransport;
   private media: MediaReader;
-  private channel: ChannelHandle & { readonly supportsConfirmedText?: boolean };
+  private channel: ChannelHandle & VoiceReplyHandle & { readonly supportsConfirmedText?: boolean };
   private tail: Promise<void> = Promise.resolve();
   private admissions = new Map<string, Promise<void>>();
   private pending = new Set<Promise<void>>();
@@ -364,6 +375,12 @@ export class QQRuntime {
         ...(images.length ? { images } : {}) };
     };
     const report = async (value: TurnResult) => {
+      if (value.status === 'sent' && 'toolDeliveryId' in value && value.toolDeliveryId) {
+        this.notice('sent', event.messageId, value.error
+          ? '工具回复已获平台确认，但本地记录异常，请核对，不要重复发送。'
+          : '工具回复已获平台确认，无需再次发送文字。');
+        return;
+      }
       const result = await this.describeDelivery(value);
       this.notice(result.status, event.messageId, result.delivery.summary);
     };
@@ -374,6 +391,8 @@ export class QQRuntime {
         if (preparedForAppend) await normalize(active.handle.sessionId);
         const added = await active.handle.append(incoming());
         if (added.status === 'accepted' || added.status === 'duplicate') {
+          const binding = this.incomingBindings.get(event.peer);
+          if (binding && added.status === 'accepted' && requestsText(event)) binding.keepText = true;
           this.notice('merged', event.messageId);
           return { completion: active.result.then(report) };
         }
@@ -404,7 +423,7 @@ export class QQRuntime {
     });
     this.directSending = prepare.catch(() => {});
     const sessionId = await prepare;
-    const binding = { peer: event.peer, sessionId, messageId: event.messageId };
+    const binding = { peer: event.peer, sessionId, messageId: event.messageId, keepText: requestsText(event) };
     this.incomingBindings.set(event.peer, binding);
     const release = () => { if (this.incomingBindings.get(event.peer) === binding) this.incomingBindings.delete(event.peer); };
     try {
@@ -720,7 +739,7 @@ export class QQRuntime {
     });
     this.directSending = task.catch(() => {}); return task;
   }
-  sendMedia(input: MediaAction, options: MediaSendOptions = {}) {
+  sendMedia(input: MediaAction, options: MediaSendOptions = {}, voiceOnlyReply = false) {
     const signal = AbortSignal.any([this.signal, ...(options.signal ? [options.signal] : [])]);
     signal.throwIfAborted();
     if (this.mediaActions >= 2) throw new QQError('busy', '媒体发送队列已满，未提交。');
@@ -728,7 +747,22 @@ export class QQRuntime {
     const task = this.sending.then(() => this.outboundMedia.execute(input, signal, options.retry === true,
       () => this.closeReplyInput(`direct:${input.userId}`, input.sessionId))).finally(() => { this.mediaActions--; });
     this.sending = task.then(() => {}, () => {});
-    return task;
+    if (!voiceOnlyReply || options.retry || input?.parts?.length !== 1 || input.parts[0]?.type !== 'voice') return task;
+    const peer = `direct:${input.userId}`;
+    const binding = this.incomingBindings.get(peer);
+    if (!binding || binding.sessionId !== input.sessionId) return task;
+    // Confirm while the caller's tool invocation is still active, outside the send queue.
+    return task.then(async receipt => {
+      if (signal.aborted || binding.keepText || this.incomingBindings.get(peer) !== binding ||
+          receipt.status !== 'sent' || !receipt.confirmed || receipt.duplicate !== false ||
+          receipt.sessionId !== binding.sessionId || receipt.userId !== input.userId ||
+          receipt.parts.length !== 1 || receipt.parts[0].type !== 'voice' || !receipt.parts[0].messageId) return receipt;
+      try {
+        await this.channel.confirmToolReply?.({ sessionId: binding.sessionId, peer, toolName: 'qq_say',
+          deliveryId: receipt.deliveryId, status: 'sent', confirmed: true, duplicate: false, historyText: '[已发送语音]' });
+      } catch { /* The voice was delivered. Never turn a host acknowledgement error into a send failure. */ }
+      return receipt;
+    });
   }
   mediaDelivery(input: MediaKey) { this.signal.throwIfAborted(); return this.outboundMedia.status(input); }
   sendMiniAppShare(input: MiniAppShare, options: MiniAppOptions) { return this.sendShare(input, options, false); }

@@ -81,6 +81,10 @@ const unregister = qq.registerGroupReceiver(onGroupEvent, {
 
 ### 私聊语音条
 
+**纯语音回复** 默认关闭。打开 QQ 私聊设置中的这个开关后，模型仍自行决定是否调用社区语音工具 `qq_say`。如果本轮只调用了这一个工具，语音条已发给当前会话的来信好友，且主干确认无需继续处理，就不再生成和发送一条收尾文字。会话用「[已发送语音]」记录这次回复。切换开关无需重新连接。
+
+在消息末尾加 `+文字` 可以为这一轮保留文字回复。处理语音时收到的补充仍按连续来信设置处理。代发给其他好友、重复回执、发送失败或结果不明时保留正常回复流程。旧主干缺少 `confirmToolReply` 时也保留原流程。群聊、文件、图片和本地 WAV 工具 `qq_send_voice` 不受此开关影响。
+
 从 0.23.0 起，语音插件可用现有的 `qq_say` 把合成的 WAV 直接发成私聊语音条。QQ 接入启用、具备完全执行权限且好友在白名单时可发送。语音合成和音色由调用方负责。桌面包使用随包 NapCat 转码，外部 OneBot 服务需要支持 `record` 语音段及 WAV 转码。
 
 其他插件可检测 `qq.outboundVoiceApiVersion === '1.0.0'`，调用 `qq.sendMedia({ sessionId, userId, actionId, personaId, parts: [{ type: 'voice', id, mime: 'audio/wav', base64 }] }, { signal })`。一次发送一条独立语音，`id` 为 WAV 字节的 SHA-256 小写十六进制，`base64` 为不带前缀的编码。大小受 QQ 单项媒体限制及 25 MiB 上限约束。稳定的动作 ID 对应同一份音频；可用 `qq.mediaDelivery({ sessionId, userId, actionId })` 查回执。获得有效平台消息 ID 才确认发送，提交后结果未知时禁止重发。QQ 的回执记录只保存摘要、元数据与状态。

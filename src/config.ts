@@ -45,6 +45,7 @@ export interface Config {
   voiceSendDirs: string[];
   segmentedReply: SegmentedReply;
   showReplyReasoning: boolean;
+  voiceOnlyReply: boolean;
   galleryEnabled: boolean;
   memeFrequency: 'off' | 'natural' | 'active' | 'frequent';
   videoShareFormat: 'card' | 'miniapp';
@@ -60,6 +61,7 @@ export const defaults: Config = {
   voiceSendDirs: [],
   segmentedReply: segmentationDefaults,
   showReplyReasoning: true,
+  voiceOnlyReply: false,
   galleryEnabled: true,
   memeFrequency: 'natural',
   videoShareFormat: 'card',
@@ -105,6 +107,8 @@ export function parseConfig(input: unknown): Config {
   const cfg = { ...defaults, enabled: v.enabled };
   if (typeof v.showReplyReasoning !== 'boolean') throw new QQError('config', '公开思考展示开关必须为布尔值。');
   cfg.showReplyReasoning = v.showReplyReasoning;
+  if (typeof v.voiceOnlyReply !== 'boolean') throw new QQError('config', '纯语音回复开关必须为布尔值。');
+  cfg.voiceOnlyReply = v.voiceOnlyReply;
   if (typeof v.galleryEnabled !== 'boolean') throw new QQError('config', '图库使用开关必须为布尔值。');
   cfg.galleryEnabled = v.galleryEnabled;
   if (!['off', 'natural', 'active', 'frequent'].includes(v.memeFrequency)) throw new QQError('config', '表情包使用频率无效。');

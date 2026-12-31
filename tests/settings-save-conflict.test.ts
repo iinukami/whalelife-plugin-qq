@@ -60,6 +60,7 @@ test('保存遇到配置冲突时重新读取最新设置并说明当前状态�
     },
   });
   await setImmediate();
+  assert.equal(byId('voiceOnlyReply').checked, false);
   assert.equal(byId('enabled').checked, true);
   assert.equal(byId('accountId').value, '');
   byId('enabled').checked = false;
@@ -73,8 +74,11 @@ test('保存遇到配置冲突时重新读取最新设置并说明当前状态�
   assert.match(String(byId('notice').textContent), /已重新读取最新设置（已连接）/);
   assert.match(String(byId('notice').textContent), /刚才的修改没有保存/);
   byId('enabled').checked = false;
+  byId('voiceOnlyReply').checked = true;
   await byId('form').onsubmit!({ preventDefault() {} });
   assert.equal(posted.length, 1);
+  assert.equal((posted[0].config as { voiceOnlyReply?: boolean }).voiceOnlyReply, true);
+  assert.equal(byId('voiceOnlyReply').checked, true);
   assert.equal((posted[0].config as { enabled?: boolean }).enabled, false);
   assert.equal(byId('notice').textContent, '设置已保存。');
   byId('allowedUsers').value = '200003';

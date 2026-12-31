@@ -163,7 +163,7 @@ export async function apply(ctx: Context) {
     sendMedia: (input: MediaAction, options?: MediaSendOptions) => {
       ctx.signal.throwIfAborted();
       if (!runtime) throw new QQError('offline', 'QQ 连接尚未开启。');
-      return runtime.sendMedia(input, options);
+      return runtime.sendMedia(input, options, config.voiceOnlyReply);
     },
     mediaDelivery: (input: MediaKey) => {
       ctx.signal.throwIfAborted();
@@ -268,7 +268,8 @@ export async function apply(ctx: Context) {
         const token = typeof incoming.accessToken === 'string' ? incoming.accessToken : '';
         if (incoming.wsUrl !== config.wsUrl && config.accessToken && !token && input.clearToken !== true)
           throw new QQError('token', '修改协议端地址时，请重新输入或明确清除令牌。');
-        const next = parseConfig({ showReplyReasoning: config.showReplyReasoning, memeFrequency: config.memeFrequency, ...incoming,
+        const next = parseConfig({ showReplyReasoning: config.showReplyReasoning, voiceOnlyReply: config.voiceOnlyReply,
+          memeFrequency: config.memeFrequency, ...incoming,
           accessToken: input.clearToken === true ? '' : token || config.accessToken });
         if (externalOnly && next.connectionMode !== 'external')
           throw new QQError('platform', 'Linux 仅支持连接已有的 OneBot v11 服务。');
@@ -277,9 +278,10 @@ export async function apply(ctx: Context) {
         if (galleryChanged && !builtinGallery) throw new QQError('config', '旧宿主请在插件管理中启停图库接入。');
         const frequencyChanged = config.memeFrequency !== next.memeFrequency;
         const memeToolChanged = frequencyChanged || config.permission !== next.permission || config.enabled !== next.enabled;
-        const liveChange = (galleryChanged || frequencyChanged || config.showReplyReasoning !== next.showReplyReasoning) &&
+        const liveChange = (galleryChanged || frequencyChanged || config.showReplyReasoning !== next.showReplyReasoning ||
+          config.voiceOnlyReply !== next.voiceOnlyReply) &&
           JSON.stringify({ ...next, galleryEnabled: config.galleryEnabled, showReplyReasoning: config.showReplyReasoning,
-            memeFrequency: config.memeFrequency }) === JSON.stringify(config);
+            voiceOnlyReply: config.voiceOnlyReply, memeFrequency: config.memeFrequency }) === JSON.stringify(config);
         if (!liveChange) await stop();
         ctx.signal.throwIfAborted();
         await ctx.config.save('config.json', next);
